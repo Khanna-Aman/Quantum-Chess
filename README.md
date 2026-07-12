@@ -6,8 +6,8 @@
 
 **Split pieces into superposition. Collapse probabilities on capture. Outsmart your opponent in two realities at once.**
 
-[![Play Now](https://img.shields.io/badge/▶%20PLAY%20NOW-00C853?style=for-the-badge&logo=googlechrome&logoColor=white)](https://khanna-aman.github.io/qc-game/)
-[![CI](https://github.com/Khanna-Aman/qc-game/actions/workflows/ci.yml/badge.svg)](https://github.com/Khanna-Aman/qc-game/actions/workflows/ci.yml)
+[![Play Now](https://img.shields.io/badge/▶%20PLAY%20NOW-00C853?style=for-the-badge&logo=googlechrome&logoColor=white)](https://khanna-aman.github.io/Quantum-Chess/)
+[![CI](https://github.com/Khanna-Aman/Quantum-Chess/actions/workflows/ci.yml/badge.svg)](https://github.com/Khanna-Aman/Quantum-Chess/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=for-the-badge)](LICENSE)
 
 ![TypeScript](https://img.shields.io/badge/TypeScript-007ACC?style=flat&logo=typescript&logoColor=white)
@@ -23,7 +23,7 @@
 
 > ⚠️ **First time playing?** The signaling server runs on a free tier and may take **30–60 seconds to wake up** on the first connection. If you see "Failed to fetch", wait a moment and try again — it works once the server spins up.
 >
-> ℹ️ **The Play Now link** points at the GitHub Pages deployment (`khanna-aman.github.io/qc-game`). If you fork this, update the badge URL and see [Deployment](#-deployment).
+> ℹ️ **The Play Now link** points at the GitHub Pages deployment (`khanna-aman.github.io/Quantum-Chess`). If you fork this, update the badge URL and see [Deployment](#-deployment).
 
 ---
 
@@ -51,7 +51,7 @@
 ## 🏗️ Architecture
 
 ```
-qc-game/
+Quantum-Chess/
 ├── client/                          # React + Vite frontend (the app that ships)
 │   └── src/
 │       ├── engine/ChessEngine.ts    # Quantum layer built on top of chess.js
