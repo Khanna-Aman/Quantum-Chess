@@ -28,7 +28,6 @@ export function OpenGames({ serverUrl, onJoinGame, isConnecting, serverStatus }:
     }
 
     let isMounted = true;
-    let refreshInterval: ReturnType<typeof setInterval>;
 
     const fetchOpenGames = async () => {
       try {
@@ -46,7 +45,7 @@ export function OpenGames({ serverUrl, onJoinGame, isConnecting, serverStatus }:
 
     fetchOpenGames();
     // Refresh every 5 seconds
-    refreshInterval = setInterval(fetchOpenGames, 5000);
+    const refreshInterval = setInterval(fetchOpenGames, 5000);
 
     return () => {
       isMounted = false;

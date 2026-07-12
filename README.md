@@ -6,7 +6,8 @@
 
 **Split pieces into superposition. Collapse probabilities on capture. Outsmart your opponent in two realities at once.**
 
-[![Play Now](https://img.shields.io/badge/▶%20PLAY%20NOW-00C853?style=for-the-badge&logo=googlechrome&logoColor=white)](https://qc-game.vercel.app)
+[![Play Now](https://img.shields.io/badge/▶%20PLAY%20NOW-00C853?style=for-the-badge&logo=googlechrome&logoColor=white)](https://khanna-aman.github.io/qc-game/)
+[![CI](https://github.com/Khanna-Aman/qc-game/actions/workflows/ci.yml/badge.svg)](https://github.com/Khanna-Aman/qc-game/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=for-the-badge)](LICENSE)
 
 ![TypeScript](https://img.shields.io/badge/TypeScript-007ACC?style=flat&logo=typescript&logoColor=white)
@@ -20,7 +21,9 @@
 
 </div>
 
-> ⚠️ **First time playing?** The backend runs on a free tier and may take **30-60 seconds to wake up** on the first connection. If you see "Failed to fetch", just wait a moment and try again — it will work once the server spins up!
+> ⚠️ **First time playing?** The signaling server runs on a free tier and may take **30–60 seconds to wake up** on the first connection. If you see "Failed to fetch", wait a moment and try again — it works once the server spins up.
+>
+> ℹ️ **The Play Now link** points at the GitHub Pages deployment (`khanna-aman.github.io/qc-game`). If you fork this, update the badge URL and see [Deployment](#-deployment).
 
 ---
 
@@ -28,170 +31,152 @@
 
 | Classical Chess | Quantum Chess |
 |-----------------|---------------|
-| Pieces occupy one square | Pieces exist in **superposition** across multiple squares |
-| Captures are certain | Captures trigger **measurement** — piece collapses based on probability |
+| Pieces occupy one square | Pieces can exist in **superposition** across two squares |
+| Captures are certain | Capturing a superposed piece triggers **measurement** — it might not be there! |
 | What you see is what you get | Reality is uncertain until observed 👀 |
 
 ---
 
 ## 🎮 Features
 
-- **Quantum Mechanics**: Pieces can exist in superposition across multiple squares
-- **Split Moves**: Any piece (except Kings and Pawns) can split into two positions simultaneously (50% probability each)
-- **Measurement/Collapse**: Capturing triggers quantum measurement — piece might be there, or it might escape!
-- **P2P Multiplayer**: Direct peer-to-peer connection via WebRTC (no game server)
-- **Deterministic RNG**: Seeded random number generator ensures both peers see identical results
-- **State Verification**: Hash-based state verification prevents desync
-- **Animations**: Smooth move animations and quantum collapse effects
-- **Game Persistence**: Auto-save and restore games from localStorage
-- **Export/Import**: Save and load games as JSON files
+- **Split Moves** — Queen, Rook, Bishop, and Knight can split into two squares at once (50/50 superposition).
+- **Measurement / Collapse** — Capturing a superposed piece rolls the dice: it's either really there (captured) or it escapes to its other square.
+- **Deterministic collapse** — The collapse RNG is seeded and the seed is exchanged over the data channel, so both peers see identical results.
+- **Real chess rules** — Powered by [chess.js]: legal moves, castling, en passant, promotion, check, checkmate, stalemate, threefold, insufficient material, and the 50-move rule.
+- **P2P Multiplayer** — Direct browser-to-browser play via WebRTC. After the handshake, no server touches the game.
+- **Chess clocks** — Configurable time control (minutes + increment) with low-time warnings.
+- **Lobby** — Create private room codes or list a public "open challenge" others can join.
+- **Rematch, resign, and connection-loss handling.**
 
 ## 🏗️ Architecture
 
 ```
-Quantum_chess/
-├── src/engine/           # Core game engine (shared between peers)
-│   ├── types.ts          # Type definitions
-│   ├── rng.ts            # Seeded RNG (Mulberry32)
-│   ├── board.ts          # Board state management
-│   ├── moveValidation.ts # Chess movement rules
-│   ├── legalMoves.ts     # Legal move generation
-│   ├── moveExecution.ts  # Apply moves to state
-│   ├── collapse.ts       # Quantum collapse logic
-│   └── hash.ts           # State hashing for sync
-├── client/               # React frontend
-│   ├── src/components/   # UI components
-│   ├── src/hooks/        # React hooks
-│   └── src/networking/   # WebRTC connection
-└── server/               # FastAPI signaling server
-    └── main.py
+qc-game/
+├── client/                          # React + Vite frontend (the app that ships)
+│   └── src/
+│       ├── engine/ChessEngine.ts    # Quantum layer built on top of chess.js
+│       ├── engine/ChessEngine.test.ts
+│       ├── components/              # Board, Lobby, clocks, modals, animations…
+│       ├── hooks/useChessGame.ts    # Game state, timers, rematch, P2P wiring
+│       ├── hooks/useToast.ts
+│       └── networking/WebRTCConnection.ts
+├── server/                          # FastAPI WebRTC signaling server
+│   ├── main.py
+│   ├── test_main.py                 # pytest integration tests
+│   └── requirements*.txt
+└── .github/workflows/               # CI (tests) + GitHub Pages deploy
 ```
+
+**How the pieces fit together**
+
+1. The **signaling server** (`server/`) does matchmaking (create/join room codes, list open games) and relays the WebRTC handshake (SDP/ICE) between two browsers.
+2. Once the **WebRTC data channel** is open, all game messages (moves, splits, clocks, resign, rematch) flow **directly peer-to-peer** — the server is no longer involved.
+3. Each client runs the **same engine** (`ChessEngine.ts`). Moves are re-applied on both sides; the collapse seed travels with each move so both peers stay in sync.
 
 ## 🚀 Quick Start
 
 ### Prerequisites
-- Node.js 18+
-- Python 3.9+
+- Node.js 20+
+- Python 3.12+
 
-### Installation
+### Run locally
 
-```bash
-# Clone the repository
-git clone https://github.com/khanna-aman/Quantum-Chess.git
-cd Quantum-Chess
-
-# Install engine dependencies
-npm install
-
-# Install client dependencies
-cd client && npm install && cd ..
-
-# Install server dependencies
-cd server && pip install -r requirements.txt && cd ..
-```
-
-### Running Locally
-
-**Terminal 1 - Signaling Server:**
+**Terminal 1 — signaling server:**
 ```bash
 cd server
+pip install -r requirements.txt
 uvicorn main:app --host 0.0.0.0 --port 8000
 ```
 
-**Terminal 2 - React Client:**
+**Terminal 2 — client:**
 ```bash
 cd client
+npm install
 npm run dev
 ```
 
-Open http://localhost:5173 in your browser.
+Open http://localhost:5173. The Vite dev server proxies `/api` and `/ws` to the local server automatically, so no `.env` is needed for local play.
 
-### How to Play
+### How to play
 
-1. **Player 1**: Click "Create Room" → Share the 6-character room code
-2. **Player 2**: Enter the room code → Click "Join"
-3. **Play**: Click pieces to see valid moves, click destination to move
+1. **Player 1:** Create a room → share the room code (or make it public so it shows in Open Challenges).
+2. **Player 2:** Enter the code → Join (or click a public game).
+3. Click a piece to select it, click a destination to move. Toggle **⚛️ Split Move** to put a piece in superposition across two squares.
 
-#### Move Types
-- 🟢 **Green dots**: Classical moves
-- 🟣 **Purple**: Quantum split targets (creates superposition)
-- **% badges**: Show probability of piece being at that position
-
-## 🧪 Running Tests
+## 🧪 Testing
 
 ```bash
-# Run engine tests
-npm test
+# Engine + client logic (Vitest)
+cd client && npm test
 
-# Watch mode
-npm run test:watch
+# Signaling server (pytest)
+cd server && pip install -r requirements-dev.txt && pytest
 ```
 
-## 🔧 Configuration
-
-### Environment Variables
-
-Create `client/.env` for production:
-```env
-VITE_SERVER_URL=https://your-signaling-server.com
-```
+CI runs typecheck, lint, the Vitest suite, a production build, and the server tests on every push and PR.
 
 ## 📦 Deployment
 
-### Client (GitHub Pages / Cloudflare Pages)
-```bash
-cd client
-npm run build
-# Deploy dist/ folder
-```
+Everything here can run on **free tiers**. The client is static; the signaling server needs a host that supports **persistent WebSockets** (so *not* Vercel/Netlify functions — those can't hold a socket open).
 
-### Signaling Server (Render / Fly.io)
-The FastAPI server only handles WebSocket signaling for WebRTC connection setup.
-Once peers connect, all game data flows directly P2P.
+### 1. Client → GitHub Pages (free)
 
-## 🎯 Quantum Chess Rules
+A workflow is included at `.github/workflows/deploy-pages.yml`.
 
-### Superposition
-- Pieces can exist in multiple positions simultaneously
-- Each position has an associated probability (must sum to 1.0)
+1. In your repo: **Settings → Pages → Build and deployment → Source: GitHub Actions**.
+2. **Settings → Secrets and variables → Actions → Variables → New variable**: `VITE_SERVER_URL` = your deployed server URL (e.g. `https://quantum-chess-server.onrender.com`). Without it the client falls back to `localhost` and can't connect in production.
+3. Push to `main`. The site deploys to `https://<your-username>.github.io/<repo>/`.
 
-### Split Moves
-- Any piece (except Kings and Pawns) can perform "split" moves
-- Click "Split Move", select a piece, then choose two valid destinations
-- The piece enters superposition at both squares (50% probability each)
-- **Splits cannot capture** — both destination squares must be empty
+> Prefer Vercel? It also works for the static client — import the repo, set **Root Directory = `client`**, and add the `VITE_SERVER_URL` env var. The included `client/vercel.json` handles the SPA rewrite. (You still need the signaling server elsewhere.)
 
-### Measurement (Collapse)
-- Capturing a piece in superposition triggers quantum measurement
-- The piece randomly collapses to one of its positions based on probability
-- If it collapses where you're attacking → **capture succeeds!**
-- If it collapses elsewhere → **the piece escapes!** (your piece still moves to the target square)
-- Uses seeded RNG for deterministic results across both players
+### 2. Signaling server → Render or Hugging Face (free, no card)
 
-### Win Condition
-- **Checkmate the opponent's King to win** — standard chess win conditions apply!
-- Draws: Stalemate, threefold repetition, 50-move rule, insufficient material
-- Resignation is also supported
-- **Kings and Pawns cannot split** — only Queen, Rook, Bishop, Knight can enter superposition
+- **Render:** New → Web Service → point at this repo, root `server/`. `render.yaml` is provided (free plan). Optionally set `ALLOWED_ORIGINS` to your Pages URL to lock down CORS.
+- **Hugging Face Spaces:** create a Docker Space running `uvicorn main:app --host 0.0.0.0 --port 7860`.
+
+Both free tiers **sleep when idle**, which is the 30–60s cold start mentioned above. In-memory rooms are cleared on restart — that's fine, since rooms are ephemeral.
+
+## 🎯 Rules
+
+### Superposition & split moves
+- Queen, Rook, Bishop, or Knight can **split** into two legal destination squares (50% probability each).
+- **Kings and pawns cannot split.**
+- **Splits cannot capture** — both target squares must be free of enemy pieces.
+- A limited number of pieces per player may be in superposition at once (configurable, 1–7).
+
+### Measurement (collapse)
+- Capturing a superposed piece triggers **measurement**:
+  - If it collapses to the attacked square → **capture succeeds**.
+  - If it collapses elsewhere → **the piece escapes!** (your attacker still moves to the target square.)
+- The result is driven by a seeded RNG whose seed is shared with your opponent, so both browsers compute the same outcome.
+
+### Winning
+- **Checkmate** the opponent's king to win — standard chess win conditions apply.
+- Draws: stalemate, threefold repetition, insufficient material, and the 50-move rule.
+- Resignation and time-forfeit (flag) are also supported.
 
 ## 🔒 Security & Fair Play
 
-- **Move Validation**: Both peers validate all moves independently
-- **Deterministic Seeds**: RNG seeds exchanged before collapse
-- **State Hashing**: Each move includes state hash for verification
-- **Limitations**: P2P architecture means a malicious client could cheat
+- **Move validation:** every move is re-validated by chess.js on both peers.
+- **Deterministic collapse:** collapse seeds are exchanged per move so results match on both sides.
+- **Server hardening:** the signaling server disables CORS credentials (wildcard-safe), rate-limits room creation per IP, caps total rooms, and periodically reaps stale rooms.
+- **Limitations (be honest):**
+  - This is **peer-to-peer with no referee** — a modified client could cheat. It's built for friendly play, not ranked competition.
+  - **Check/checkmate detection uses chess.js**, which only tracks one branch of a superposed piece. In rare positions involving a piece in superposition, check/checkmate/stalemate can be judged on the "collapsed" board rather than across both branches. Fixing this fully would require a bespoke probabilistic-check engine.
+  - Clocks are client-side and reconciled over the data channel; they're not authoritative.
+  - WebRTC uses public STUN servers only (no TURN), so connections can fail behind strict/symmetric NATs.
 
 ## 📄 License
 
-MIT License — fork it, break it, make it weirder.
+MIT — fork it, break it, make it weirder.
 
 ## 🤝 Contributing
 
 PRs welcome! Some wild ideas:
-- 🔗 **Quantum Entanglement** — Link two pieces so measuring one affects the other
-- 👁️ **Spectator Mode** — Watch live games
-- 🤖 **Quantum AI** — Minimax that thinks in probabilities
-- 🎬 **Game Replays** — Rewatch your quantum victories
+- 🔗 **Quantum Entanglement** — link two pieces so measuring one affects the other
+- 👁️ **Spectator Mode** — watch live games
+- 🤖 **Quantum AI** — minimax that thinks in probabilities
+- 🌐 **Direct Connect** — a serverless copy-paste signaling mode (zero backend)
 
 ---
 
@@ -205,3 +190,4 @@ TypeScript • React • WebRTC • FastAPI • chess.js
 
 </div>
 
+[chess.js]: https://github.com/jhlywa/chess.js

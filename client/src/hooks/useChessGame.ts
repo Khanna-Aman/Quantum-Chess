@@ -18,7 +18,7 @@ import {
 import { WebRTCConnection, type ConnectionState } from '../networking';
 
 export interface GameMessage {
-  type: 'move' | 'split' | 'fen' | 'resign' | 'rematch_request' | 'rematch_accept' | 'rematch_decline' | 'time_sync';
+  type: 'move' | 'split' | 'fen' | 'resign' | 'rematch_request' | 'rematch_accept' | 'rematch_decline' | 'time_sync' | 'timeout';
   from?: string;
   to?: string;
   to2?: string; // For split moves
@@ -74,6 +74,8 @@ export function useChessGame({ serverUrl }: UseChessGameOptions) {
   });
   const [flaggedPlayer, setFlaggedPlayer] = useState<'white' | 'black' | null>(null);
   const timerIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // Ensures we broadcast a given flag to the peer exactly once.
+  const timeoutHandledRef = useRef(false);
 
   const connectionRef = useRef<WebRTCConnection | null>(null);
 
@@ -173,6 +175,20 @@ export function useChessGame({ serverUrl }: UseChessGameOptions) {
         setRematchRequested(false);
         break;
 
+      case 'timeout':
+        // Opponent observed a flag — end the game consistently on both sides.
+        setGameState(prev => {
+          if (!prev || prev.gameStatus !== 'active') return prev;
+          const winnerStatus = message.color === 'white' ? 'black_wins' : 'white_wins';
+          return {
+            ...prev,
+            gameStatus: winnerStatus as typeof prev.gameStatus,
+            result: winnerStatus,
+            resultReason: 'timeout'
+          };
+        });
+        break;
+
       case 'time_sync':
         // Sync timer state from opponent after their move
         if (message.whiteTimeMs !== undefined && message.blackTimeMs !== undefined) {
@@ -228,6 +244,7 @@ export function useChessGame({ serverUrl }: UseChessGameOptions) {
       lastTickTime: 0
     });
     setFlaggedPlayer(null);
+    timeoutHandledRef.current = false;
   }, []);
 
   // Create a new room
@@ -585,9 +602,15 @@ export function useChessGame({ serverUrl }: UseChessGameOptions) {
   // Handle flag (time ran out)
   useEffect(() => {
     if (flaggedPlayer && gameState) {
+      // Tell the peer exactly once so both sides end on the same result,
+      // instead of relying on each client independently reaching zero.
+      if (!timeoutHandledRef.current) {
+        timeoutHandledRef.current = true;
+        connectionRef.current?.send({ type: 'timeout', color: flaggedPlayer });
+      }
       const winnerStatus = flaggedPlayer === 'white' ? 'black_wins' : 'white_wins';
       setGameState(prev => {
-        if (!prev) return prev;
+        if (!prev || prev.gameStatus !== 'active') return prev;
         return {
           ...prev,
           gameStatus: winnerStatus as typeof prev.gameStatus,

@@ -9,7 +9,7 @@
  * - Observation: Hover collapses the wave function (stabilizes)
  */
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { motion, useAnimationFrame } from 'framer-motion';
 import './QuantumTitle.css';
 
