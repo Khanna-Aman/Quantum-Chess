@@ -8,6 +8,20 @@
 
 ---
 
+> ## ✅ RESOLVED — this is a historical record
+>
+> **This report documents the state at audit time. The findings below have since been fixed.** In summary:
+> - **Deployment restored** — live at https://khanna-aman.github.io/Quantum-Chess/ (GitHub Pages) + a free Render signaling server. The dead Vercel link is gone.
+> - **Single engine** — standardized on `client/src/engine/ChessEngine.ts`; the unused pure engine and all `@engine` coupling were deleted, so the repo is self-contained.
+> - **Real tests** — 20 Vitest tests for the shipped engine + 11 pytest tests for the server; CI runs typecheck/lint/test/build on every push.
+> - **Server hardened** — CORS fixed, per-IP rate limiting, capacity cap, grace-period cleanup; a Windows startup crash and a room-reaping race were also fixed.
+> - **Docs corrected** — see [README.md](README.md) for the current, accurate state and [TESTING.md](TESTING.md) for verification.
+> - **Repos consolidated** — everything now lives in the single `Quantum-Chess` repo.
+>
+> The one item intentionally *not* "fixed" is the quantum check/checkmate limitation, which is a design constraint documented in the README — not a regression.
+
+---
+
 ## 0. TL;DR — Executive Summary
 
 Quantum Chess is a genuinely creative project with a lot of polished surface area (clocks, lobby, rematch, animations, accessibility attributes). But under the hood there are **three structural problems that undermine confidence in the whole thing**, plus a **P0 deployment blocker**:
