@@ -30,16 +30,12 @@
     /* Path aliases */
     "baseUrl": ".",
     "paths": {
-      "@engine/*": [
-        "../src/engine/*"
-      ],
       "@/*": [
         "./src/*"
       ]
     }
   },
   "include": [
-    "src",
-    "../src/engine"
+    "src"
   ]
 }

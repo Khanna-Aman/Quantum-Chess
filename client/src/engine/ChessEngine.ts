@@ -286,7 +286,7 @@ export function makeMove(
     const fromPos = squareToPos(from);
 
     // Clone the chess state
-    let newChess = new Chess(state.chess.fen());
+    const newChess = new Chess(state.chess.fen());
 
     // If the piece is in superposition, chess.js might not know about this position
     // We need to check if chess.js has a piece at 'from', and if not, temporarily add one
@@ -306,15 +306,10 @@ export function makeMove(
       });
 
       if (chessPosition) {
-        // Move from the chess.js known position to 'from', then to 'to'
-        // Actually, we need to rebuild the board with the piece at 'from'
-        const fen = newChess.fen();
-        const fenParts = fen.split(' ');
-
-        // Get piece notation
+        // Rebuild the board with the piece moved to the clicked 'from' square,
+        // since chess.js only tracks one branch of a superposition.
         const pieceColor = movingPiece.owner === 'white' ? 'w' : 'b';
         const pieceTypeChar = movingPiece.type === 'knight' ? 'n' : movingPiece.type[0];
-        const pieceNotation = pieceColor === 'w' ? pieceTypeChar.toUpperCase() : pieceTypeChar.toLowerCase();
 
         // Remove piece from original position and place at 'from'
         const chessSquare = posToSquare(chessPosition.position);

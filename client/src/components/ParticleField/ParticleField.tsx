@@ -15,6 +15,8 @@ interface Particle {
   baseY: number;
   size: number;
   color: string;
+  animDuration: number;
+  animDelay: number;
 }
 
 interface ParticleFieldProps {
@@ -25,7 +27,7 @@ export function ParticleField({ particleCount = 30 }: ParticleFieldProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [particles, setParticles] = useState<Particle[]>([]);
   const [mousePos, setMousePos] = useState({ x: -1000, y: -1000 });
-  const animationRef = useRef<number>();
+  const animationRef = useRef<number | undefined>(undefined);
 
   // Initialize particles
   useEffect(() => {
@@ -42,7 +44,9 @@ export function ParticleField({ particleCount = 30 }: ParticleFieldProps) {
         baseX: x,
         baseY: y,
         size: Math.random() * 4 + 2,
-        color: colors[Math.floor(Math.random() * colors.length)]
+        color: colors[Math.floor(Math.random() * colors.length)],
+        animDuration: 2 + Math.random() * 2,
+        animDelay: Math.random() * 2
       });
     }
     setParticles(newParticles);
@@ -128,10 +132,10 @@ export function ParticleField({ particleCount = 30 }: ParticleFieldProps) {
             opacity: [0.4, 0.7, 0.4]
           }}
           transition={{
-            duration: 2 + Math.random() * 2,
+            duration: particle.animDuration,
             repeat: Infinity,
             ease: "easeInOut",
-            delay: Math.random() * 2
+            delay: particle.animDelay
           }}
         />
       ))}

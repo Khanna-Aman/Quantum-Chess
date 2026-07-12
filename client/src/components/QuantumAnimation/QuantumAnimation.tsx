@@ -3,7 +3,6 @@
  * Simple, performant, and actually looks like chess pieces!
  */
 
-import { useMemo } from 'react';
 import './QuantumAnimation.css';
 
 const CHESS_PIECES = ['♔', '♕', '♖', '♗', '♘', '♙', '♚', '♛', '♜', '♝', '♞', '♟'];
@@ -19,20 +18,30 @@ interface FloatingPiece {
   isQuantum: boolean;
 }
 
+// Decorative random layout — computed once at module load so it stays stable
+// across re-renders and never runs impure code during render.
+const FLOATING_PIECES: FloatingPiece[] = Array.from({ length: 15 }, (_, i) => ({
+  id: i,
+  symbol: CHESS_PIECES[Math.floor(Math.random() * CHESS_PIECES.length)]!,
+  size: 20 + Math.random() * 40,
+  top: Math.random() * 100,
+  delay: Math.random() * 20,
+  duration: 15 + Math.random() * 20,
+  opacity: 0.1 + Math.random() * 0.15,
+  isQuantum: Math.random() > 0.7,
+}));
+
+const PARTICLE_DOTS = Array.from({ length: 30 }, (_, i) => ({
+  id: i,
+  left: `${Math.random() * 100}%`,
+  top: `${Math.random() * 100}%`,
+  animationDelay: `${Math.random() * 5}s`,
+  animationDuration: `${3 + Math.random() * 4}s`,
+}));
+
 export function QuantumAnimation() {
-  // Generate random floating pieces
-  const pieces = useMemo<FloatingPiece[]>(() => {
-    return Array.from({ length: 15 }, (_, i) => ({
-      id: i,
-      symbol: CHESS_PIECES[Math.floor(Math.random() * CHESS_PIECES.length)]!,
-      size: 20 + Math.random() * 40,
-      top: Math.random() * 100,
-      delay: Math.random() * 20,
-      duration: 15 + Math.random() * 20,
-      opacity: 0.1 + Math.random() * 0.15,
-      isQuantum: Math.random() > 0.7,
-    }));
-  }, []);
+  const pieces = FLOATING_PIECES;
+  const particleDots = PARTICLE_DOTS;
 
   return (
     <div className="quantum-animation-container">
@@ -56,15 +65,15 @@ export function QuantumAnimation() {
 
       {/* Subtle particle dots */}
       <div className="particles">
-        {Array.from({ length: 30 }, (_, i) => (
+        {particleDots.map((dot) => (
           <div
-            key={i}
+            key={dot.id}
             className="particle"
             style={{
-              left: `${Math.random() * 100}%`,
-              top: `${Math.random() * 100}%`,
-              animationDelay: `${Math.random() * 5}s`,
-              animationDuration: `${3 + Math.random() * 4}s`,
+              left: dot.left,
+              top: dot.top,
+              animationDelay: dot.animationDelay,
+              animationDuration: dot.animationDuration,
             }}
           />
         ))}

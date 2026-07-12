@@ -4,18 +4,41 @@ Lightweight FastAPI server for WebRTC signaling.
 After P2P connection is established, server is no longer involved.
 """
 
+import asyncio
+import os
 import secrets
+import time
 from typing import Dict
 from datetime import datetime, timedelta
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 
 # Room storage (in-memory, for simplicity)
 rooms: Dict[str, "Room"] = {}
+
+# ---- Abuse / capacity guards -------------------------------------------------
+# Cap total rooms so a burst can't exhaust memory on a small free-tier instance.
+MAX_ROOMS = int(os.getenv("MAX_ROOMS", "500"))
+# Simple per-IP rate limit on room creation (sliding window).
+RATE_LIMIT_MAX = int(os.getenv("RATE_LIMIT_MAX", "30"))
+RATE_LIMIT_WINDOW = int(os.getenv("RATE_LIMIT_WINDOW", "60"))  # seconds
+_rate_buckets: Dict[str, list] = {}
+
+
+def _check_rate_limit(ip: str) -> bool:
+    """Return True if the IP is allowed to create another room right now."""
+    now = time.monotonic()
+    bucket = [t for t in _rate_buckets.get(ip, []) if now - t < RATE_LIMIT_WINDOW]
+    if len(bucket) >= RATE_LIMIT_MAX:
+        _rate_buckets[ip] = bucket
+        return False
+    bucket.append(now)
+    _rate_buckets[ip] = bucket
+    return True
 
 
 class Room:
@@ -106,9 +129,16 @@ def generate_room_id() -> str:
 
 
 def cleanup_old_rooms():
-    """Remove rooms older than 1 hour or where both players have disconnected"""
+    """Remove rooms older than 1 hour or abandoned by both players.
+
+    A short grace period protects brand-new rooms: a room is created via REST
+    *before* the host opens its signaling socket, so during that window both
+    sockets are None. Without the grace, a concurrent /api/rooms/open poll could
+    delete the room before the host ever connects.
+    """
     now = datetime.now()
     cutoff = now - timedelta(hours=1)
+    grace = now - timedelta(seconds=60)
     expired = []
 
     for rid, room in rooms.items():
@@ -117,20 +147,31 @@ def cleanup_old_rooms():
             expired.append(rid)
             continue
 
-        # Remove if both players disconnected
-        if room.host_ws is None and room.guest_ws is None:
+        # Remove if both players are disconnected AND the room is past its grace
+        # period (so freshly-created rooms awaiting their host survive).
+        if room.host_ws is None and room.guest_ws is None and room.created_at < grace:
             expired.append(rid)
 
     for rid in expired:
         del rooms[rid]
 
 
+async def _cleanup_loop():
+    """Periodically reclaim stale rooms even when no API calls arrive."""
+    while True:
+        await asyncio.sleep(300)  # every 5 minutes
+        cleanup_old_rooms()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Startup/shutdown logic"""
-    print("🚀 Quantum Chess Signaling Server starting...")
+    # Plain ASCII — emoji in stdout crashes uvicorn on Windows consoles (cp1252).
+    print("Quantum Chess Signaling Server starting...")
+    cleanup_task = asyncio.create_task(_cleanup_loop())
     yield
-    print("👋 Signaling server shutting down...")
+    print("Signaling server shutting down...")
+    cleanup_task.cancel()
     rooms.clear()
 
 
@@ -141,11 +182,18 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# CORS for frontend
+# CORS for frontend.
+# The app uses no cookies/auth, so credentials are disabled — that keeps a
+# wildcard origin valid (browsers reject "*" + credentials). Lock this down to
+# your deployed frontend by setting ALLOWED_ORIGINS="https://you.example.com".
+_origins_env = os.getenv("ALLOWED_ORIGINS", "*").strip()
+ALLOWED_ORIGINS = ["*"] if _origins_env == "*" else [
+    o.strip() for o in _origins_env.split(",") if o.strip()
+]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # In production, restrict this
-    allow_credentials=True,
+    allow_origins=ALLOWED_ORIGINS,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -175,9 +223,18 @@ async def health_check():
 
 
 @app.post("/api/rooms", response_model=CreateRoomResponse)
-async def create_room(request: CreateRoomRequest):
+async def create_room(request: CreateRoomRequest, http_request: Request):
     """Create a new game room"""
     cleanup_old_rooms()
+
+    # Per-IP rate limit to prevent room-spam abuse
+    ip = http_request.client.host if http_request.client else "unknown"
+    if not _check_rate_limit(ip):
+        raise HTTPException(status_code=429, detail="Too many rooms created — slow down")
+
+    # Capacity guard so memory can't be exhausted on a small free instance
+    if len(rooms) >= MAX_ROOMS:
+        raise HTTPException(status_code=503, detail="Server at capacity — try again shortly")
 
     room_id = generate_room_id()
     while room_id in rooms:
@@ -296,8 +353,12 @@ async def websocket_endpoint(websocket: WebSocket, room_id: str):
         # Relay messages between peers
         while True:
             data = await websocket.receive_json()
-            other_ws = room.get_other_ws(websocket)
 
+            # Only relay JSON objects (SDP / ICE signaling payloads)
+            if not isinstance(data, dict):
+                continue
+
+            other_ws = room.get_other_ws(websocket)
             if other_ws:
                 # Relay signaling messages
                 await other_ws.send_json(data)

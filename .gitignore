@@ -38,11 +38,6 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
-# Test files (keep offline for dev use - root level only)
-/src/
-/vitest.config.ts
-/QA_REPORT*.md
-
 # OS files
 .DS_Store
 .DS_Store?
@@ -56,9 +51,4 @@ Thumbs.db
 *.tmp
 *.temp
 *.cache
-
-# Root package files (only client/server matter for deployment)
-/package.json
-/package-lock.json
-/tsconfig.json
 
