@@ -192,7 +192,7 @@ export function Lobby({
               <span className="status-dot" aria-hidden="true" />
               <span className="status-text">
                 {serverStatus === 'checking' && 'Connecting to server...'}
-                {serverStatus === 'offline' && 'Server is starting up — please wait a moment...'}
+                {serverStatus === 'offline' && 'Waking up the free server — this can take up to a minute on the first visit. Hang tight, this screen updates automatically…'}
                 {serverStatus === 'online' && 'Server connected'}
               </span>
             </div>
