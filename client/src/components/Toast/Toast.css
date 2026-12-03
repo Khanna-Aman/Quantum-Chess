@@ -1,79 +1,69 @@
 .toast-container {
   position: fixed;
-  top: 20px;
-  right: 20px;
-  z-index: 1000;
+  bottom: 18px;
+  right: 18px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  max-width: 350px;
+  gap: 8px;
+  z-index: 2000;
+  max-width: 340px;
 }
 
 .toast {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 14px 16px;
-  border-radius: 8px;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
-  animation: toast-slide-in 0.3s ease-out;
-  background: #1a1a2e;
-  border: 1px solid;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-card);
+  font-size: 0.85rem;
 }
 
-@keyframes toast-slide-in {
-  from {
-    transform: translateX(100%);
-    opacity: 0;
-  }
-  to {
-    transform: translateX(0);
-    opacity: 1;
-  }
+.toast-badge {
+  font-family: 'JetBrains Mono', 'SF Mono', monospace;
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 4px;
+  flex-shrink: 0;
 }
 
-.toast-info {
-  border-color: #3498db;
-  background: linear-gradient(135deg, #1a1a2e, #1e3a5f);
+.toast-info .toast-badge {
+  background: var(--accent-primary-tint);
+  color: var(--accent-primary);
 }
 
-.toast-success {
-  border-color: #27ae60;
-  background: linear-gradient(135deg, #1a1a2e, #1e3a2e);
+.toast-success .toast-badge {
+  background: var(--success-tint);
+  color: var(--success);
 }
 
-.toast-warning {
-  border-color: #f39c12;
-  background: linear-gradient(135deg, #1a1a2e, #3a321e);
+.toast-warning .toast-badge {
+  background: var(--accent-warm-tint);
+  color: var(--accent-warm);
 }
 
-.toast-error {
-  border-color: #e74c3c;
-  background: linear-gradient(135deg, #1a1a2e, #3a1e1e);
-}
-
-.toast-icon {
-  font-size: 1.2em;
+.toast-error .toast-badge {
+  background: var(--danger-tint);
+  color: var(--danger);
 }
 
 .toast-message {
   flex: 1;
-  color: #e0e0e0;
-  font-size: 0.95em;
-  line-height: 1.4;
 }
 
 .toast-close {
-  background: none;
+  background: transparent;
   border: none;
-  color: #888;
-  font-size: 1.4em;
+  color: var(--text-muted);
   cursor: pointer;
-  padding: 0 4px;
-  transition: color 0.2s;
+  padding: 4px;
+  display: inline-flex;
 }
 
 .toast-close:hover {
-  color: #fff;
+  color: var(--text-primary);
 }
-

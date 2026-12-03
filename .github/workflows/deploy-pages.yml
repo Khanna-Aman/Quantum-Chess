@@ -5,7 +5,6 @@ on:
     branches: [main]
   workflow_dispatch: {}
 
-# Allow GITHUB_TOKEN to deploy to Pages, and let one deploy run at a time.
 permissions:
   contents: read
   pages: write
@@ -19,13 +18,16 @@ jobs:
   build:
     name: Build client
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: client
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 20
           cache: npm
@@ -35,15 +37,12 @@ jobs:
         run: npm ci
 
       - name: Build
-        # Set VITE_SERVER_URL as a repository *variable* (Settings -> Secrets and
-        # variables -> Actions -> Variables). Without it the app falls back to
-        # localhost and can't reach the signaling server in production.
         env:
           VITE_SERVER_URL: ${{ vars.VITE_SERVER_URL }}
         run: npm run build
 
       - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
           path: client/dist
 
@@ -51,10 +50,11 @@ jobs:
     name: Deploy to Pages
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Deploy
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4

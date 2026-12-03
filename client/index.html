@@ -1,35 +1,24 @@
 <!doctype html>
-<html lang="en">
-
-<head>
-  <meta charset="UTF-8" />
-  <!-- Emoji favicon as an inline SVG data URI: no file, works at any base path -->
-  <link rel="icon"
-    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%E2%9A%9B%EF%B8%8F%3C/text%3E%3C/svg%3E" />
-  <!-- Allow pinch-zoom for accessibility (do NOT set maximum-scale / user-scalable=no) -->
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#1a1a2e" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-
-  <title>Quantum Chess — Where Schrödinger meets Kasparov</title>
-  <meta name="description"
-    content="Quantum Chess: a probabilistic chess variant. Split pieces into superposition, collapse probabilities on capture, and play real-time P2P multiplayer over WebRTC." />
-
-  <!-- Open Graph / social sharing -->
-  <meta property="og:type" content="website" />
-  <meta property="og:title" content="Quantum Chess" />
-  <meta property="og:description"
-    content="Split pieces into superposition. Collapse probabilities on capture. Outsmart your opponent in two realities at once." />
-  <meta name="twitter:card" content="summary" />
-  <meta name="twitter:title" content="Quantum Chess" />
-  <meta name="twitter:description"
-    content="A probabilistic chess variant with superposition and quantum collapse. Play P2P over WebRTC." />
-</head>
-
-<body>
-  <div id="root"></div>
-  <script type="module" src="/src/main.tsx"></script>
-</body>
-
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' http://localhost:* https://localhost:* ws://localhost:* wss://localhost:* https://*.onrender.com wss://*.onrender.com https://*.hf.space wss://*.hf.space; object-src 'none'; base-uri 'self'; form-action 'self';"
+    />
+    <meta
+      name="description"
+      content="Quantum Chess: split pieces into 50/50 superposition, trigger deterministic collapse on capture, play instant Quantum AI, Pass & Play, or WebRTC P2P multiplayer."
+    />
+    <meta name="theme-color" content="#0e1116" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <title>Quantum Chess | Tabletop Superposition &amp; WebRTC</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
 </html>

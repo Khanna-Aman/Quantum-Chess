@@ -1,12 +1,12 @@
 /**
- * ChessEngine - Wraps chess.js for proper chess rules
- * with QUANTUM MECHANICS layer on top
+ * ChessEngine - Wraps chess.js for chess rules with a quantum mechanics layer.
  *
- * Quantum Features:
- * - Split moves: A piece can split into superposition at two squares
- * - Probability tracking: Each piece position has a probability
- * - Collapse: When capturing/measuring, superposition collapses
- * - Merge: Two positions of same piece can merge back
+ * Quantum features:
+ * - Split moves: non-king, non-pawn pieces can split into a 50/50 superposition across two empty squares.
+ * - Probability tracking: each piece tracks its positions and probabilities.
+ * - Deterministic measurement collapse: capturing a superposed piece triggers seeded collapse.
+ * - Consistent chess.js sync: ghost branches cannot overlap friendly pieces, diagonal pawn captures
+ *   onto ghost branches are legal, and collapsePiece keeps chess.js synchronized.
  */
 
 import { Chess } from 'chess.js';
@@ -29,7 +29,7 @@ export interface QuantumPiece {
   id: string;
   type: PieceType;
   owner: Player;
-  positions: QuantumPosition[]; // Multiple positions = superposition!
+  positions: QuantumPosition[];
   isInSuperposition: boolean;
 }
 
@@ -39,13 +39,20 @@ export interface QuantumGameState {
   turnNumber: number;
   gameStatus: GameStatus;
   moveHistory: MoveRecord[];
-  quantumMode: boolean; // Toggle quantum mechanics on/off
-  maxSuperpositions: number; // Max pieces per player in superposition (1-5)
-  lastCollapseResult?: CollapseResult; // For animation
+  quantumMode: boolean;
+  maxSuperpositions: number;
+  lastCollapseResult?: CollapseResult;
   chess: Chess;
-  // Game result for resign/draw
   result?: 'white_wins' | 'black_wins' | 'draw';
-  resultReason?: 'checkmate' | 'stalemate' | 'resignation' | 'timeout' | 'agreement' | 'repetition' | 'insufficient_material' | '50_move';
+  resultReason?:
+    | 'checkmate'
+    | 'stalemate'
+    | 'resignation'
+    | 'timeout'
+    | 'agreement'
+    | 'repetition'
+    | 'insufficient_material'
+    | '50_move';
 }
 
 export type GameStatus =
@@ -61,9 +68,10 @@ export type GameStatus =
 export interface MoveRecord {
   from: string;
   to: string;
-  to2?: string; // For split moves
+  to2?: string;
   piece: string;
   type: 'classical' | 'split' | 'merge' | 'capture' | 'quantum_capture';
+  san?: string;
   captured?: string;
   promotion?: PieceType;
   collapseResult?: CollapseResult;
@@ -80,48 +88,184 @@ export interface QuantumMove {
   type: 'classical' | 'split';
   from: Square;
   to: Square;
-  to2?: Square; // For split moves
+  to2?: Square;
   promotion?: PieceSymbol;
 }
 
-// Seeded random for deterministic collapse (for P2P sync)
-let rngSeed = Date.now();
-export function setRngSeed(seed: number) { rngSeed = seed; }
+// Seeded PRNG for deterministic collapse across peers
+let rngSeed = Date.now() & 0x7fffffff;
+export function setRngSeed(seed: number): void {
+  rngSeed = (Math.abs(Math.floor(seed)) || 1) & 0x7fffffff;
+}
+
 function seededRandom(): number {
   rngSeed = (rngSeed * 1103515245 + 12345) & 0x7fffffff;
   return rngSeed / 0x7fffffff;
 }
 
-// Convert position to chess.js square notation
 export function posToSquare(pos: Position): Square {
   const files = 'abcdefgh';
   return `${files[pos.file]}${pos.rank + 1}` as Square;
 }
 
-// Convert chess.js square to position
 export function squareToPos(square: Square): Position {
   const file = square.charCodeAt(0) - 'a'.charCodeAt(0);
-  const rank = parseInt(square[1]) - 1;
+  const rank = parseInt(square[1], 10) - 1;
   return { file, rank };
 }
 
-// Map chess.js piece to our type
 function chessPieceToType(piece: PieceSymbol): PieceType {
   const map: Record<PieceSymbol, PieceType> = {
-    'k': 'king', 'q': 'queen', 'r': 'rook',
-    'b': 'bishop', 'n': 'knight', 'p': 'pawn'
+    k: 'king',
+    q: 'queen',
+    r: 'rook',
+    b: 'bishop',
+    n: 'knight',
+    p: 'pawn',
   };
   return map[piece];
 }
 
+function pieceTypeToSymbol(type: PieceType): PieceSymbol {
+  const map: Record<PieceType, PieceSymbol> = {
+    king: 'k',
+    queen: 'q',
+    rook: 'r',
+    bishop: 'b',
+    knight: 'n',
+    pawn: 'p',
+  };
+  return map[type];
+}
+
+function playerToColor(player: Player): 'w' | 'b' {
+  return player === 'white' ? 'w' : 'b';
+}
+
+function findChessSquareForPiece(chess: Chess, piece: QuantumPiece): Square | null {
+  const color = playerToColor(piece.owner);
+  const sym = pieceTypeToSymbol(piece.type);
+  for (const qPos of piece.positions) {
+    if (qPos.probability <= 0) continue;
+    const sq = posToSquare(qPos.position);
+    const onBoard = chess.get(sq);
+    if (onBoard && onBoard.color === color && onBoard.type === sym) {
+      return sq;
+    }
+  }
+  return null;
+}
+
 /**
- * Create initial game state
+ * Relocate a piece on a chess.js instance from its current represented branch
+ * to targetSquare, keeping the chess.js board valid.
+ */
+function relocatePieceOnChess(chess: Chess, piece: QuantumPiece, targetSquare: Square): boolean {
+  const currentSq = findChessSquareForPiece(chess, piece);
+  if (currentSq === targetSquare) {
+    return true;
+  }
+  if (chess.get(targetSquare)) {
+    return false;
+  }
+  const color = playerToColor(piece.owner);
+  const sym = pieceTypeToSymbol(piece.type);
+  if (currentSq) {
+    chess.remove(currentSq);
+  }
+  return chess.put({ type: sym, color }, targetSquare);
+}
+
+/**
+ * Remove all squares of a piece from chess.js (handles superposition cleanup).
+ */
+function removePieceFromChess(chess: Chess, piece: QuantumPiece): void {
+  const color = playerToColor(piece.owner);
+  const sym = pieceTypeToSymbol(piece.type);
+  for (const qPos of piece.positions) {
+    const sq = posToSquare(qPos.position);
+    const onBoard = chess.get(sq);
+    if (onBoard && onBoard.color === color && onBoard.type === sym) {
+      chess.remove(sq);
+    }
+  }
+}
+
+/**
+ * Evaluate standard game termination conditions from a chess.js instance.
+ */
+function evaluateGameStatus(chess: Chess, mover: Player): GameStatus {
+  if (chess.isCheckmate()) {
+    return mover === 'white' ? 'white_wins' : 'black_wins';
+  }
+  if (chess.isStalemate()) {
+    return 'draw_stalemate';
+  }
+  if (chess.isDraw()) {
+    if (chess.isThreefoldRepetition()) return 'draw_repetition';
+    if (chess.isInsufficientMaterial()) return 'draw_insufficient';
+    return 'draw_50_move';
+  }
+  return 'active';
+}
+
+/**
+ * Advance chess.js state manually for the rare quantum edge case where a pawn
+ * attempts a diagonal capture onto a superposed enemy piece that escapes to its
+ * other square (so the target square is now empty).
+ */
+function applyManualPawnEscapeMove(
+  chess: Chess,
+  from: Square,
+  to: Square,
+  mover: Player,
+  promotion?: PieceSymbol
+): boolean {
+  const color = playerToColor(mover);
+  const rankNum = parseInt(to[1], 10);
+  const isPromoRank = (mover === 'white' && rankNum === 8) || (mover === 'black' && rankNum === 1);
+  const placedType: PieceSymbol = isPromoRank ? (promotion ?? 'q') : 'p';
+
+  chess.remove(from);
+  if (!chess.put({ type: placedType, color }, to)) {
+    return false;
+  }
+
+  const parts = chess.fen().split(' ');
+  const nextTurn = mover === 'white' ? 'b' : 'w';
+  const fullMove = parseInt(parts[5] ?? '1', 10) + (mover === 'black' ? 1 : 0);
+  const updatedFen = `${parts[0]} ${nextTurn} ${parts[2]} - 0 ${fullMove}`;
+  chess.load(updatedFen);
+  return true;
+}
+
+/**
+ * Collect all squares occupied (classically or as a ghost branch) by a player.
+ */
+function getOccupiedSquaresByPlayer(
+  state: QuantumGameState,
+  player: Player,
+  excludePieceId?: string
+): Set<Square> {
+  const occupied = new Set<Square>();
+  for (const [id, piece] of state.pieces) {
+    if (piece.owner !== player || id === excludePieceId) continue;
+    for (const qPos of piece.positions) {
+      if (qPos.probability > 0) {
+        occupied.add(posToSquare(qPos.position));
+      }
+    }
+  }
+  return occupied;
+}
+
+/**
+ * Create initial game state.
  */
 export function createGame(quantumMode: boolean = true, maxSuperpositions: number = 2): QuantumGameState {
   const chess = new Chess();
   const pieces = new Map<string, QuantumPiece>();
 
-  // Extract pieces from chess.js board
   const board = chess.board();
   const pieceCount: Record<string, number> = {};
 
@@ -132,10 +276,9 @@ export function createGame(quantumMode: boolean = true, maxSuperpositions: numbe
         const owner: Player = square.color === 'w' ? 'white' : 'black';
         const type = chessPieceToType(square.type);
         const prefix = owner === 'white' ? 'w' : 'b';
-        // Use 'N' for knight (standard chess notation), first letter uppercase for others
         const pieceChar = type === 'knight' ? 'N' : type[0].toUpperCase();
         const key = `${prefix}${pieceChar}`;
-        pieceCount[key] = (pieceCount[key] || 0);
+        pieceCount[key] = pieceCount[key] || 0;
         const id = `${key}${pieceCount[key]++}`;
 
         pieces.set(id, {
@@ -143,7 +286,7 @@ export function createGame(quantumMode: boolean = true, maxSuperpositions: numbe
           type,
           owner,
           positions: [{ position: { file, rank }, probability: 1.0 }],
-          isInSuperposition: false
+          isInSuperposition: false,
         });
       }
     }
@@ -157,16 +300,41 @@ export function createGame(quantumMode: boolean = true, maxSuperpositions: numbe
     moveHistory: [],
     quantumMode,
     maxSuperpositions,
-    chess
+    chess,
   };
 }
 
 /**
- * Find piece at a given square
+ * Find piece at a given square (prefers classical pieces if any overlap ever existed).
  */
 export function findPieceAtSquare(state: QuantumGameState, square: Square): QuantumPiece | null {
   const pos = squareToPos(square);
+  let quantumMatch: QuantumPiece | null = null;
+
   for (const [, piece] of state.pieces) {
+    for (const qPos of piece.positions) {
+      if (qPos.position.file === pos.file && qPos.position.rank === pos.rank && qPos.probability > 0) {
+        if (!piece.isInSuperposition) {
+          return piece;
+        }
+        quantumMatch = piece;
+      }
+    }
+  }
+  return quantumMatch;
+}
+
+/**
+ * Find a specific owner's piece at a square.
+ */
+function findPieceAtSquareByOwner(
+  state: QuantumGameState,
+  square: Square,
+  owner: Player
+): QuantumPiece | null {
+  const pos = squareToPos(square);
+  for (const [, piece] of state.pieces) {
+    if (piece.owner !== owner) continue;
     for (const qPos of piece.positions) {
       if (qPos.position.file === pos.file && qPos.position.rank === pos.rank && qPos.probability > 0) {
         return piece;
@@ -177,7 +345,34 @@ export function findPieceAtSquare(state: QuantumGameState, square: Square): Quan
 }
 
 /**
- * Get superposition pieces for display
+ * Count how many pieces a player currently has in superposition.
+ */
+export function getActiveSuperpositionCount(state: QuantumGameState, player: Player): number {
+  let count = 0;
+  for (const [, piece] of state.pieces) {
+    if (piece.owner === player && piece.isInSuperposition) {
+      count++;
+    }
+  }
+  return count;
+}
+
+/**
+ * Check whether the piece at square is eligible to initiate a split move.
+ */
+export function canSplitPiece(state: QuantumGameState, square: Square): boolean {
+  if (!state.quantumMode || state.gameStatus !== 'active') return false;
+  const piece = findPieceAtSquareByOwner(state, square, state.currentPlayer);
+  if (!piece) return false;
+  if (piece.type === 'king' || piece.type === 'pawn') return false;
+  if (piece.isInSuperposition) return false;
+  const maxSuperpositions = state.maxSuperpositions ?? 2;
+  if (getActiveSuperpositionCount(state, state.currentPlayer) >= maxSuperpositions) return false;
+  return getLegalSplitTargets(state, square).length >= 2;
+}
+
+/**
+ * Get superposition pieces for UI display.
  */
 export function getSuperpositionPieces(state: QuantumGameState): Array<{
   square: Square;
@@ -198,7 +393,7 @@ export function getSuperpositionPieces(state: QuantumGameState): Array<{
             square,
             pieceType: `${color}${typeChar}`,
             probability: qPos.probability,
-            pieceId: piece.id
+            pieceId: piece.id,
           });
         }
       }
@@ -209,69 +404,112 @@ export function getSuperpositionPieces(state: QuantumGameState): Array<{
 }
 
 /**
- * Get all legal moves for current player
- */
-export function getLegalMoves(state: QuantumGameState): ChessMove[] {
-  return state.chess.moves({ verbose: true });
-}
-
-/**
- * Get legal moves for a piece at a specific square, handling quantum positions.
- * If the piece is in superposition and at a position chess.js doesn't know about,
- * we temporarily place the piece there to compute valid moves.
+ * Get legal moves for a piece at a specific square, accounting for:
+ * - Superposed friendly pieces moving from either branch
+ * - Blocking moves onto friendly ghost branches (no friendly overlap)
+ * - Capturing enemy superposed pieces on ghost branches (including diagonal pawn captures)
  */
 export function getLegalMovesFromSquare(state: QuantumGameState, square: Square): ChessMove[] {
-  const piece = findPieceAtSquare(state, square);
+  if (state.gameStatus !== 'active') return [];
 
-  // First try getting moves directly from chess.js
-  const directMoves = state.chess.moves({ square, verbose: true });
-  if (directMoves.length > 0) {
-    return directMoves;
+  const piece = findPieceAtSquareByOwner(state, square, state.currentPlayer);
+  if (!piece) return [];
+
+  const baseChess = new Chess(state.chess.fen());
+  if (piece.isInSuperposition) {
+    if (!relocatePieceOnChess(baseChess, piece, square)) {
+      return [];
+    }
   }
 
-  // If no moves and piece is in superposition, compute moves from this position
-  if (piece && piece.isInSuperposition) {
-    // Find where chess.js currently has this piece
-    let chessSquare: Square | null = null;
-    for (const qPos of piece.positions) {
-      const sq = posToSquare(qPos.position);
-      const pieceAtSq = state.chess.get(sq);
-      if (pieceAtSq &&
-        pieceAtSq.color === (piece.owner === 'white' ? 'w' : 'b') &&
-        chessPieceToType(pieceAtSq.type) === piece.type) {
-        chessSquare = sq;
-        break;
+  const friendlyOccupied = getOccupiedSquaresByPlayer(state, state.currentPlayer, piece.id);
+  const movesByKey = new Map<string, ChessMove>();
+
+  for (const m of baseChess.moves({ square, verbose: true })) {
+    if (friendlyOccupied.has(m.to)) continue;
+    movesByKey.set(`${m.to}:${m.promotion ?? ''}`, m);
+  }
+
+  // Probe enemy ghost branches that chess.js does not currently show on baseChess.
+  // This enables diagonal pawn captures (and accurate capture flags) onto ghost squares.
+  const opponent: Player = state.currentPlayer === 'white' ? 'black' : 'white';
+  for (const [, enemy] of state.pieces) {
+    if (enemy.owner !== opponent || !enemy.isInSuperposition) continue;
+    for (const qPos of enemy.positions) {
+      if (qPos.probability <= 0) continue;
+      const ghostSq = posToSquare(qPos.position);
+      if (baseChess.get(ghostSq) || friendlyOccupied.has(ghostSq)) continue;
+
+      const probe = new Chess(baseChess.fen());
+      if (!relocatePieceOnChess(probe, enemy, ghostSq)) continue;
+
+      for (const pm of probe.moves({ square, verbose: true })) {
+        if (pm.to !== ghostSq) continue;
+        const key = `${pm.to}:${pm.promotion ?? ''}`;
+        if (!movesByKey.has(key)) {
+          movesByKey.set(key, pm);
+        }
       }
     }
+  }
 
-    if (chessSquare && chessSquare !== square) {
-      // Temporarily move the piece to compute legal moves from 'square'
-      const tempChess = new Chess(state.chess.fen());
-      const pieceColor = piece.owner === 'white' ? 'w' : 'b';
-      const pieceTypeChar = (piece.type === 'knight' ? 'n' : piece.type[0]) as PieceSymbol;
+  return Array.from(movesByKey.values());
+}
 
-      // Remove from chess.js position and place at clicked position
-      tempChess.remove(chessSquare);
-      tempChess.put({ type: pieceTypeChar, color: pieceColor }, square);
+/**
+ * Get all legal classical/quantum-capture moves for the current player across
+ * all classical and superposed piece branches.
+ */
+export function getLegalMoves(state: QuantumGameState): ChessMove[] {
+  if (state.gameStatus !== 'active') return [];
 
-      // Get moves from the temporary position
-      return tempChess.moves({ square, verbose: true });
+  const allMoves: ChessMove[] = [];
+  const visitedSquares = new Set<Square>();
+
+  for (const [, piece] of state.pieces) {
+    if (piece.owner !== state.currentPlayer) continue;
+    for (const qPos of piece.positions) {
+      if (qPos.probability <= 0) continue;
+      const sq = posToSquare(qPos.position);
+      if (visitedSquares.has(sq)) continue;
+      visitedSquares.add(sq);
+      allMoves.push(...getLegalMovesFromSquare(state, sq));
     }
   }
 
-  return [];
+  return allMoves;
 }
 
 /**
- * Check if a move is legal
+ * Get all legal empty destination squares for a split move from a given square.
+ */
+export function getLegalSplitTargets(state: QuantumGameState, from: Square): Square[] {
+  if (!state.quantumMode || state.gameStatus !== 'active') return [];
+  const piece = findPieceAtSquareByOwner(state, from, state.currentPlayer);
+  if (!piece) return [];
+  if (piece.type === 'king' || piece.type === 'pawn' || piece.isInSuperposition) return [];
+
+  const maxSuperpositions = state.maxSuperpositions ?? 2;
+  if (getActiveSuperpositionCount(state, state.currentPlayer) >= maxSuperpositions) return [];
+
+  const targets = new Set<Square>();
+  for (const move of getLegalMovesFromSquare(state, from)) {
+    if (findPieceAtSquare(state, move.to) === null) {
+      targets.add(move.to);
+    }
+  }
+  return Array.from(targets);
+}
+
+/**
+ * Check if a move from -> to is legal (quantum-aware).
  */
 export function isLegalMove(state: QuantumGameState, from: Square, to: Square): boolean {
-  const moves = state.chess.moves({ square: from, verbose: true });
-  return moves.some(m => m.to === to);
+  return getLegalMovesFromSquare(state, from).some(m => m.to === to);
 }
 
 /**
- * Make a classical move (handles quantum captures with collapse)
+ * Make a classical move (handles superposed movers and quantum captures with collapse).
  */
 export function makeMove(
   state: QuantumGameState,
@@ -281,237 +519,218 @@ export function makeMove(
   collapseSeed?: number
 ): { success: boolean; newState: QuantumGameState; error?: string; collapseResult?: CollapseResult } {
   try {
-    // Check if moving piece is in superposition at a different position than chess.js knows
-    const movingPiece = findPieceAtSquare(state, from);
-    const fromPos = squareToPos(from);
-
-    // Clone the chess state
-    const newChess = new Chess(state.chess.fen());
-
-    // If the piece is in superposition, chess.js might not know about this position
-    // We need to check if chess.js has a piece at 'from', and if not, temporarily add one
-    const chessHasPieceAtFrom = newChess.get(from) !== null;
-
-    if (!chessHasPieceAtFrom && movingPiece && movingPiece.isInSuperposition) {
-      // The piece is at a quantum position that chess.js doesn't know about
-      // We need to validate this move by temporarily placing the piece there
-
-      // Find where chess.js thinks this piece is (the first split position)
-      const chessPosition = movingPiece.positions.find(p => {
-        const sq = posToSquare(p.position);
-        const pieceAtSq = newChess.get(sq);
-        if (!pieceAtSq) return false;
-        return pieceAtSq.color === (movingPiece.owner === 'white' ? 'w' : 'b') &&
-          chessPieceToType(pieceAtSq.type) === movingPiece.type;
-      });
-
-      if (chessPosition) {
-        // Rebuild the board with the piece moved to the clicked 'from' square,
-        // since chess.js only tracks one branch of a superposition.
-        const pieceColor = movingPiece.owner === 'white' ? 'w' : 'b';
-        const pieceTypeChar = movingPiece.type === 'knight' ? 'n' : movingPiece.type[0];
-
-        // Remove piece from original position and place at 'from'
-        const chessSquare = posToSquare(chessPosition.position);
-        newChess.remove(chessSquare);
-        newChess.put({ type: pieceTypeChar as PieceSymbol, color: pieceColor }, from);
-      }
+    if (state.gameStatus !== 'active') {
+      return { success: false, newState: state, error: 'Game is already over' };
     }
 
-    const move = newChess.move({ from, to, promotion });
+    const movingPiece = findPieceAtSquareByOwner(state, from, state.currentPlayer);
+    if (!movingPiece) {
+      return { success: false, newState: state, error: 'No valid piece at source square' };
+    }
 
-    if (!move) {
+    // Prevent moving onto any friendly piece (classical or ghost branch)
+    const friendlyAtTarget = findPieceAtSquareByOwner(state, to, state.currentPlayer);
+    if (friendlyAtTarget && friendlyAtTarget.id !== movingPiece.id) {
+      return { success: false, newState: state, error: 'Cannot move onto a friendly piece' };
+    }
+
+    // Validate legality BEFORE consuming any RNG or mutating state
+    const legalFromSquare = getLegalMovesFromSquare(state, from);
+    const matchingMove = legalFromSquare.find(
+      m => m.to === to && (!promotion || !m.promotion || m.promotion === promotion)
+    );
+    if (!matchingMove) {
       return { success: false, newState: state, error: 'Invalid move' };
     }
 
-    // Update quantum pieces
-    const newPieces = new Map(state.pieces);
-
-    // Find the piece that moved (fromPos already calculated above)
+    const fromPos = squareToPos(from);
     const toPos = squareToPos(to);
-    let collapseResult: CollapseResult | undefined;
+    const opponent: Player = state.currentPlayer === 'white' ? 'black' : 'white';
+    const newChess = new Chess(state.chess.fen());
 
-    let movedPiece: QuantumPiece | undefined;
-    for (const [, piece] of newPieces) {
-      const atFrom = piece.positions.find(
-        p => p.position.file === fromPos.file && p.position.rank === fromPos.rank
-      );
-      if (atFrom && piece.owner === state.currentPlayer) {
-        movedPiece = {
-          ...piece,
-          positions: [...piece.positions],
-          isInSuperposition: false // Moving collapses the piece if it was in superposition
-        };
-        break;
+    // If moving piece is in superposition, collapse its board position to `from`
+    if (movingPiece.isInSuperposition) {
+      if (!relocatePieceOnChess(newChess, movingPiece, from)) {
+        return { success: false, newState: state, error: 'Could not materialize superposed piece' };
       }
     }
 
-    if (movedPiece) {
-      // If piece was in superposition, it collapses to the moved position
-      movedPiece.positions = [{ position: toPos, probability: 1.0 }];
-      movedPiece.isInSuperposition = false;
+    // Identify target piece at destination (or en passant square)
+    const isEnPassant = matchingMove.flags.includes('e');
+    const capturedPos = isEnPassant ? { file: toPos.file, rank: fromPos.rank } : toPos;
+    const capturedSquare = posToSquare(capturedPos);
+    const targetPiece = findPieceAtSquareByOwner(state, capturedSquare, opponent);
 
-      // Handle promotion
-      if (move.promotion) {
-        movedPiece.type = chessPieceToType(move.promotion);
-      }
+    const newPieces = new Map(state.pieces);
+    let collapseResult: CollapseResult | undefined;
+    let executedMove: ChessMove | null = null;
+    let appliedPromotion: PieceType | undefined;
+    let wasClassicalCapture = false;
 
-      newPieces.set(movedPiece.id, movedPiece);
+    if (targetPiece && targetPiece.isInSuperposition && state.quantumMode) {
+      // Deterministic measurement before board transition
+      if (collapseSeed !== undefined) setRngSeed(collapseSeed);
+      const roll = seededRandom();
 
-      // Handle castling - also move the rook!
-      // chess.js flags: 'k' = kingside castle, 'q' = queenside castle
-      if (move.flags.includes('k') || move.flags.includes('q')) {
-        const isKingside = move.flags.includes('k');
-        const rank = state.currentPlayer === 'white' ? 0 : 7;
+      const atCapturePos = targetPiece.positions.find(
+        p => p.position.file === capturedPos.file && p.position.rank === capturedPos.rank
+      );
+      const hitProb = atCapturePos?.probability ?? 0.5;
 
-        // Find the rook that needs to move
-        const rookFromFile = isKingside ? 7 : 0;  // h-file or a-file
-        const rookToFile = isKingside ? 5 : 3;    // f-file or d-file
+      if (roll < hitProb) {
+        // Capture succeeds: materialize target at capturedSquare so chess.js validates cleanly
+        relocatePieceOnChess(newChess, targetPiece, capturedSquare);
+        executedMove = newChess.move({ from, to, promotion });
+        if (!executedMove) {
+          return { success: false, newState: state, error: 'Invalid quantum capture move' };
+        }
+        newPieces.delete(targetPiece.id);
+        collapseResult = {
+          pieceId: targetPiece.id,
+          collapsedTo: capturedSquare,
+          probability: hitProb,
+          wasCapture: true,
+        };
+      } else {
+        // Target escapes to its other branch
+        const otherPositions = targetPiece.positions.filter(
+          p => p.position.file !== capturedPos.file || p.position.rank !== capturedPos.rank
+        );
+        const escaped = otherPositions[0];
+        if (!escaped) {
+          return { success: false, newState: state, error: 'Invalid superposition state' };
+        }
+        const escapeSquare = posToSquare(escaped.position);
 
-        for (const [id, piece] of newPieces) {
-          if (piece.type === 'rook' && piece.owner === state.currentPlayer) {
-            const rookPos = piece.positions.find(
-              p => p.position.file === rookFromFile && p.position.rank === rank
-            );
-            if (rookPos) {
-              const updatedRook: QuantumPiece = {
-                ...piece,
-                positions: [{ position: { file: rookToFile, rank }, probability: 1.0 }],
-                isInSuperposition: false
-              };
-              newPieces.set(id, updatedRook);
-              break;
+        // Move target cleanly to its escape branch on chess.js
+        removePieceFromChess(newChess, targetPiece);
+        const targetColor = playerToColor(targetPiece.owner);
+        const targetSym = pieceTypeToSymbol(targetPiece.type);
+        newChess.put({ type: targetSym, color: targetColor }, escapeSquare);
+
+        newPieces.set(targetPiece.id, {
+          ...targetPiece,
+          positions: [{ position: escaped.position, probability: 1.0 }],
+          isInSuperposition: false,
+        });
+
+        // Attacker still moves onto the now-vacated target square
+        try {
+          executedMove = newChess.move({ from, to, promotion });
+        } catch {
+          executedMove = null;
+        }
+
+        if (!executedMove) {
+          // Diagonal pawn capture onto a square whose target just escaped
+          if (movingPiece.type === 'pawn') {
+            const rankNum = parseInt(to[1], 10);
+            const isPromoRank =
+              (state.currentPlayer === 'white' && rankNum === 8) ||
+              (state.currentPlayer === 'black' && rankNum === 1);
+            const ok = applyManualPawnEscapeMove(newChess, from, to, state.currentPlayer, promotion);
+            if (!ok) {
+              return { success: false, newState: state, error: 'Failed to apply pawn escape move' };
             }
+            if (isPromoRank) {
+              appliedPromotion = chessPieceToType(promotion ?? 'q');
+            }
+          } else {
+            return { success: false, newState: state, error: 'Invalid move after escape' };
           }
         }
+
+        collapseResult = {
+          pieceId: targetPiece.id,
+          collapsedTo: escapeSquare,
+          probability: escaped.probability,
+          wasCapture: false,
+        };
+      }
+    } else {
+      // Standard classical move or classical capture
+      executedMove = newChess.move({ from, to, promotion });
+      if (!executedMove) {
+        return { success: false, newState: state, error: 'Invalid move' };
       }
 
-      // Handle capture - with quantum collapse!
-      // We check BOTH:
-      // 1. Chess.js capture (move.captured) - for pieces chess.js knows about
-      // 2. Quantum superposition pieces at target - chess.js might not know about these!
-
-      // For en passant, the captured pawn is NOT at toPos - it's on the same rank as fromPos
-      const isEnPassant = move.flags.includes('e');
-      let capturedPos = toPos;
-      if (isEnPassant) {
-        capturedPos = { file: toPos.file, rank: fromPos.rank };
+      if (targetPiece) {
+        newPieces.delete(targetPiece.id);
+        wasClassicalCapture = true;
       }
+    }
 
-      // Check for any enemy piece at the target position (quantum or classical)
+    // Update moved piece (collapsing it to `to` if it had been in superposition)
+    const promotedType =
+      executedMove?.promotion ? chessPieceToType(executedMove.promotion) : appliedPromotion;
+    const updatedMovedPiece: QuantumPiece = {
+      ...movingPiece,
+      type: promotedType ?? movingPiece.type,
+      positions: [{ position: toPos, probability: 1.0 }],
+      isInSuperposition: false,
+    };
+    newPieces.set(updatedMovedPiece.id, updatedMovedPiece);
+
+    // Handle castling rook update
+    if (executedMove && (executedMove.flags.includes('k') || executedMove.flags.includes('q'))) {
+      const isKingside = executedMove.flags.includes('k');
+      const rank = state.currentPlayer === 'white' ? 0 : 7;
+      const rookFromFile = isKingside ? 7 : 0;
+      const rookToFile = isKingside ? 5 : 3;
+
       for (const [id, piece] of newPieces) {
-        // Skip the piece that just moved (the attacker)
-        if (id === movedPiece.id) continue;
-
-        if (piece.owner !== state.currentPlayer) {
-          const atCapturePos = piece.positions.find(
-            p => p.position.file === capturedPos.file && p.position.rank === capturedPos.rank
+        if (piece.type === 'rook' && piece.owner === state.currentPlayer) {
+          const rookPos = piece.positions.find(
+            p => p.position.file === rookFromFile && p.position.rank === rank
           );
-          if (atCapturePos) {
-            // If captured piece is in superposition, COLLAPSE it first!
-            if (piece.isInSuperposition && state.quantumMode) {
-              if (collapseSeed !== undefined) setRngSeed(collapseSeed);
-              const roll = seededRandom();
-
-              const pieceColor = piece.owner === 'white' ? 'w' : 'b';
-              const pieceTypeChar = piece.type === 'knight' ? 'n' : piece.type[0];
-
-              // CRITICAL: First, remove the piece from ALL its chess.js positions
-              // Chess.js only knows about ONE position (the first split target),
-              // but we need to ensure consistency
-              for (const pos of piece.positions) {
-                const sq = posToSquare(pos.position);
-                const pieceAtSq = newChess.get(sq);
-                if (pieceAtSq && pieceAtSq.color === pieceColor &&
-                  (pieceAtSq.type === pieceTypeChar ||
-                    (piece.type === 'knight' && pieceAtSq.type === 'n'))) {
-                  newChess.remove(sq);
-                }
-              }
-
-              // Check if capture succeeds based on probability at that square
-              if (roll < atCapturePos.probability) {
-                // Capture succeeds - piece was "really" there, it's already removed
-                newPieces.delete(id);
-                collapseResult = {
-                  pieceId: id,
-                  collapsedTo: posToSquare(capturedPos),
-                  probability: atCapturePos.probability,
-                  wasCapture: true
-                };
-              } else {
-                // Capture "fails" - piece wasn't there! It collapses to other position
-                const otherPositions = piece.positions.filter(
-                  p => p.position.file !== capturedPos.file || p.position.rank !== capturedPos.rank
-                );
-                if (otherPositions.length > 0) {
-                  const collapsed = otherPositions[0]!;
-                  const collapsedPiece: QuantumPiece = {
-                    ...piece,
-                    positions: [{ position: collapsed.position, probability: 1.0 }],
-                    isInSuperposition: false
-                  };
-                  newPieces.set(id, collapsedPiece);
-
-                  // Put the escaped piece at its collapse position
-                  const escapeSquare = posToSquare(collapsed.position);
-                  newChess.put({ type: pieceTypeChar as PieceSymbol, color: pieceColor }, escapeSquare);
-
-                  collapseResult = {
-                    pieceId: id,
-                    collapsedTo: escapeSquare,
-                    probability: collapsed.probability,
-                    wasCapture: false
-                  };
-                }
-              }
-            } else {
-              // Classical piece capture - delete if chess.js captured OR if our piece moved to this square
-              // (handles case where chess.js didn't know about the enemy piece)
-              newPieces.delete(id);
-
-              // Also remove from chess.js if it's still there
-              const captureSquare = posToSquare(capturedPos);
-              const pieceStillThere = newChess.get(captureSquare);
-              if (pieceStillThere && pieceStillThere.color !== (state.currentPlayer === 'white' ? 'w' : 'b')) {
-                newChess.remove(captureSquare);
-              }
-            }
+          if (rookPos) {
+            newPieces.set(id, {
+              ...piece,
+              positions: [{ position: { file: rookToFile, rank }, probability: 1.0 }],
+              isInSuperposition: false,
+            });
             break;
           }
         }
       }
     }
 
-    // Determine game status
-    let gameStatus: GameStatus = 'active';
-    if (newChess.isCheckmate()) {
-      gameStatus = state.currentPlayer === 'white' ? 'white_wins' : 'black_wins';
-    } else if (newChess.isStalemate()) {
-      gameStatus = 'draw_stalemate';
-    } else if (newChess.isDraw()) {
-      if (newChess.isThreefoldRepetition()) gameStatus = 'draw_repetition';
-      else if (newChess.isInsufficientMaterial()) gameStatus = 'draw_insufficient';
-      else gameStatus = 'draw_50_move';
-    }
+    const gameStatus = evaluateGameStatus(newChess, state.currentPlayer);
+    const moveSan =
+      executedMove?.san ??
+      (movingPiece.type === 'pawn'
+        ? `${from[0]}x${to}${promotedType ? `=${pieceTypeToSymbol(promotedType).toUpperCase()}` : ''}`
+        : `${from}-${to}`);
 
     const newState: QuantumGameState = {
       pieces: newPieces,
-      currentPlayer: state.currentPlayer === 'white' ? 'black' : 'white',
+      currentPlayer: opponent,
       turnNumber: state.turnNumber + 1,
       gameStatus,
-      moveHistory: [...state.moveHistory, {
-        from, to,
-        piece: movedPiece?.id || 'unknown',
-        type: collapseResult ? 'quantum_capture' : (move.captured ? 'capture' : 'classical'),
-        captured: move.captured ? 'captured' : undefined,
-        promotion: move.promotion ? chessPieceToType(move.promotion) : undefined,
-        collapseResult
-      }],
+      moveHistory: [
+        ...state.moveHistory,
+        {
+          from,
+          to,
+          piece: updatedMovedPiece.id,
+          type: collapseResult
+            ? 'quantum_capture'
+            : executedMove?.captured || wasClassicalCapture
+              ? 'capture'
+              : 'classical',
+          san: moveSan,
+          captured:
+            collapseResult?.wasCapture || executedMove?.captured || wasClassicalCapture
+              ? 'captured'
+              : undefined,
+          promotion: promotedType,
+          collapseResult,
+        },
+      ],
       quantumMode: state.quantumMode,
       maxSuperpositions: state.maxSuperpositions,
       lastCollapseResult: collapseResult,
-      chess: newChess
+      chess: newChess,
     };
 
     return { success: true, newState, collapseResult };
@@ -519,14 +738,13 @@ export function makeMove(
     return {
       success: false,
       newState: state,
-      error: error instanceof Error ? error.message : 'Unknown error'
+      error: error instanceof Error ? error.message : 'Unknown error',
     };
   }
 }
 
 /**
- * Make a SPLIT MOVE - piece enters quantum superposition at two squares
- * Both target squares must be valid moves from the source
+ * Make a split move: piece enters quantum superposition across two empty legal squares.
  */
 export function makeSplitMove(
   state: QuantumGameState,
@@ -534,24 +752,44 @@ export function makeSplitMove(
   to1: Square,
   to2: Square
 ): { success: boolean; newState: QuantumGameState; error?: string } {
-  if (!state.quantumMode) {
-    return { success: false, newState: state, error: 'Quantum mode is disabled' };
+  if (state.gameStatus !== 'active') {
+    return { success: false, newState: state, error: 'Game is already over' };
   }
 
-  // Both targets must be legal moves
-  const moves = state.chess.moves({ square: from, verbose: true });
-  const move1Valid = moves.some(m => m.to === to1);
-  const move2Valid = moves.some(m => m.to === to2);
-
-  if (!move1Valid || !move2Valid) {
-    return { success: false, newState: state, error: 'Invalid split move targets' };
+  if (!state.quantumMode) {
+    return { success: false, newState: state, error: 'Quantum mode is disabled' };
   }
 
   if (to1 === to2) {
     return { success: false, newState: state, error: 'Split targets must be different' };
   }
 
-  // Split cannot capture - check if target squares have enemy pieces
+  const piece = findPieceAtSquareByOwner(state, from, state.currentPlayer);
+  if (!piece) {
+    return { success: false, newState: state, error: 'No valid piece at source' };
+  }
+
+  if (piece.type === 'king') {
+    return { success: false, newState: state, error: 'Kings cannot enter superposition' };
+  }
+
+  if (piece.type === 'pawn') {
+    return { success: false, newState: state, error: 'Pawns cannot enter superposition' };
+  }
+
+  if (piece.isInSuperposition) {
+    return { success: false, newState: state, error: 'Piece is already in superposition' };
+  }
+
+  // Validate both targets are legal moves from source
+  const moves = getLegalMovesFromSquare(state, from);
+  const move1Valid = moves.some(m => m.to === to1);
+  const move2Valid = moves.some(m => m.to === to2);
+  if (!move1Valid || !move2Valid) {
+    return { success: false, newState: state, error: 'Invalid split move targets' };
+  }
+
+  // Split targets must be completely unoccupied (no enemy pieces and no friendly ghosts)
   const pieceAtTo1 = findPieceAtSquare(state, to1);
   const pieceAtTo2 = findPieceAtSquare(state, to2);
   if (pieceAtTo1 && pieceAtTo1.owner !== state.currentPlayer) {
@@ -560,92 +798,65 @@ export function makeSplitMove(
   if (pieceAtTo2 && pieceAtTo2.owner !== state.currentPlayer) {
     return { success: false, newState: state, error: 'Cannot split to a square with an enemy piece' };
   }
-
-  // Find the piece
-  const piece = findPieceAtSquare(state, from);
-  if (!piece || piece.owner !== state.currentPlayer) {
-    return { success: false, newState: state, error: 'No valid piece at source' };
+  if (pieceAtTo1 || pieceAtTo2) {
+    return { success: false, newState: state, error: 'Cannot split to an occupied square' };
   }
 
-  // Kings cannot split (would break check detection)
-  if (piece.type === 'king') {
-    return { success: false, newState: state, error: 'Kings cannot enter superposition' };
-  }
-
-  // Pawns cannot split (keeps the game simpler)
-  if (piece.type === 'pawn') {
-    return { success: false, newState: state, error: 'Pawns cannot enter superposition' };
-  }
-
-  // Pieces already in superposition cannot split again
-  if (piece.isInSuperposition) {
-    return { success: false, newState: state, error: 'Piece is already in superposition' };
-  }
-
-  // Limit: Max N pieces per player in superposition (configurable)
   const maxSuperpositions = state.maxSuperpositions ?? 2;
-  let superpositionCount = 0;
-  for (const [, p] of state.pieces) {
-    if (p.owner === state.currentPlayer && p.isInSuperposition) {
-      superpositionCount++;
-    }
-  }
-  if (superpositionCount >= maxSuperpositions) {
+  if (getActiveSuperpositionCount(state, state.currentPlayer) >= maxSuperpositions) {
     return {
       success: false,
       newState: state,
-      error: `Max ${maxSuperpositions} pieces in superposition allowed`
+      error: `Max ${maxSuperpositions} pieces in superposition allowed`,
     };
   }
 
-  // Clone state
   const newPieces = new Map(state.pieces);
-  const newPiece: QuantumPiece = {
+  newPieces.set(piece.id, {
     ...piece,
     positions: [
       { position: squareToPos(to1), probability: 0.5 },
-      { position: squareToPos(to2), probability: 0.5 }
+      { position: squareToPos(to2), probability: 0.5 },
     ],
-    isInSuperposition: true
-  };
-  newPieces.set(piece.id, newPiece);
+    isInSuperposition: true,
+  });
 
-  // For chess.js, we move to the first position (main branch)
+  // Track primary branch in chess.js
   const newChess = new Chess(state.chess.fen());
-  newChess.move({ from, to: to1 });
-
-  // Check game status after split move (checkmate, stalemate, etc.)
-  let gameStatus: GameStatus = 'active';
-  if (newChess.isCheckmate()) {
-    gameStatus = state.currentPlayer === 'white' ? 'white_wins' : 'black_wins';
-  } else if (newChess.isStalemate()) {
-    gameStatus = 'draw_stalemate';
-  } else if (newChess.isDraw()) {
-    if (newChess.isThreefoldRepetition()) gameStatus = 'draw_repetition';
-    else if (newChess.isInsufficientMaterial()) gameStatus = 'draw_insufficient';
-    else gameStatus = 'draw_50_move';
+  const branchMove = newChess.move({ from, to: to1 });
+  if (!branchMove) {
+    return { success: false, newState: state, error: 'Invalid split move' };
   }
+
+  const gameStatus = evaluateGameStatus(newChess, state.currentPlayer);
+  const pieceLetter = piece.type === 'knight' ? 'N' : piece.type[0].toUpperCase();
 
   const newState: QuantumGameState = {
     pieces: newPieces,
     currentPlayer: state.currentPlayer === 'white' ? 'black' : 'white',
     turnNumber: state.turnNumber + 1,
     gameStatus,
-    moveHistory: [...state.moveHistory, {
-      from, to: to1, to2,
-      piece: piece.id,
-      type: 'split'
-    }],
+    moveHistory: [
+      ...state.moveHistory,
+      {
+        from,
+        to: to1,
+        to2,
+        piece: piece.id,
+        type: 'split',
+        san: `${pieceLetter}${from}->${to1}|${to2}`,
+      },
+    ],
     quantumMode: state.quantumMode,
     maxSuperpositions: state.maxSuperpositions,
-    chess: newChess
+    chess: newChess,
   };
 
   return { success: true, newState };
 }
 
 /**
- * Collapse a superposition - randomly choose one position based on probabilities
+ * Collapse a superposition piece deterministically and synchronize chess.js.
  */
 export function collapsePiece(
   state: QuantumGameState,
@@ -658,7 +869,6 @@ export function collapsePiece(
   if (seed !== undefined) setRngSeed(seed);
   const roll = seededRandom();
 
-  // Pick position based on cumulative probability
   let cumulative = 0;
   let chosenPos = piece.positions[0]!;
   for (const qPos of piece.positions) {
@@ -669,28 +879,29 @@ export function collapsePiece(
     }
   }
 
+  const collapsedSquare = posToSquare(chosenPos.position);
   const newPieces = new Map(state.pieces);
-  const newPiece: QuantumPiece = {
+  newPieces.set(pieceId, {
     ...piece,
     positions: [{ position: chosenPos.position, probability: 1.0 }],
-    isInSuperposition: false
-  };
-  newPieces.set(pieceId, newPiece);
+    isInSuperposition: false,
+  });
 
-  // Update chess.js to reflect the collapsed position
-  // This is tricky - we need to rebuild the board
-  const collapsedSquare = posToSquare(chosenPos.position);
+  // Synchronize chess.js so the collapsed piece sits at collapsedSquare
+  const newChess = new Chess(state.chess.fen());
+  removePieceFromChess(newChess, piece);
+  newChess.put(
+    { type: pieceTypeToSymbol(piece.type), color: playerToColor(piece.owner) },
+    collapsedSquare
+  );
 
   return {
-    newState: { ...state, pieces: newPieces },
+    newState: { ...state, pieces: newPieces, chess: newChess },
     collapsedTo: collapsedSquare,
-    probability: chosenPos.probability
+    probability: chosenPos.probability,
   };
 }
 
-/**
- * Check game status
- */
 export function isGameOver(state: QuantumGameState): boolean {
   return state.gameStatus !== 'active';
 }
@@ -699,17 +910,11 @@ export function isInCheck(state: QuantumGameState): boolean {
   return state.chess.isCheck();
 }
 
-/**
- * Check if a piece is in superposition
- */
 export function isPieceInSuperposition(state: QuantumGameState, square: Square): boolean {
   const piece = findPieceAtSquare(state, square);
   return piece?.isInSuperposition ?? false;
 }
 
-/**
- * Get probability of piece at square
- */
 export function getProbabilityAtSquare(state: QuantumGameState, square: Square): number {
   const pos = squareToPos(square);
   for (const [, piece] of state.pieces) {
@@ -723,20 +928,12 @@ export function getProbabilityAtSquare(state: QuantumGameState, square: Square):
 }
 
 /**
- * Get board position for react-chessboard
- * Returns { [square]: { pieceType: "wK" } } format
- *
- * IMPORTANT: When multiple pieces are on the same square (e.g., a classical piece
- * and a superposition piece), we prioritize classical pieces over superposition pieces.
- * This ensures that when a classical piece moves to a square occupied by a quantum
- * superposition, the classical piece is visible and the superposition is "underneath".
+ * Get board position for react-chessboard: { [square]: { pieceType: "wK" } }.
  */
 export function getBoardPosition(state: QuantumGameState): Record<string, { pieceType: string }> {
   const position: Record<string, { pieceType: string }> = {};
-  // Track which squares have classical (non-superposition) pieces
   const classicalSquares = new Set<string>();
 
-  // First pass: Place classical pieces (not in superposition)
   for (const [, piece] of state.pieces) {
     if (!piece.isInSuperposition) {
       for (const qPos of piece.positions) {
@@ -751,14 +948,11 @@ export function getBoardPosition(state: QuantumGameState): Record<string, { piec
     }
   }
 
-  // Second pass: Place superposition pieces, but only on empty squares
-  // (don't overwrite classical pieces)
   for (const [, piece] of state.pieces) {
     if (piece.isInSuperposition) {
       for (const qPos of piece.positions) {
         if (qPos.probability > 0.01) {
           const square = posToSquare(qPos.position);
-          // Only place superposition piece if no classical piece is there
           if (!classicalSquares.has(square)) {
             const color = piece.owner === 'white' ? 'w' : 'b';
             const typeChar = piece.type === 'knight' ? 'N' : piece.type[0].toUpperCase();
@@ -773,41 +967,42 @@ export function getBoardPosition(state: QuantumGameState): Record<string, { piec
 }
 
 /**
- * Clone game state
+ * Clone game state cleanly.
  */
 export function cloneState(state: QuantumGameState): QuantumGameState {
   return {
-    pieces: new Map(Array.from(state.pieces.entries()).map(([k, v]) => [k, {
-      ...v,
-      positions: [...v.positions.map(p => ({ ...p, position: { ...p.position } }))]
-    }])),
+    pieces: new Map(
+      Array.from(state.pieces.entries()).map(([k, v]) => [
+        k,
+        {
+          ...v,
+          positions: v.positions.map(p => ({ ...p, position: { ...p.position } })),
+        },
+      ])
+    ),
     currentPlayer: state.currentPlayer,
     turnNumber: state.turnNumber,
     gameStatus: state.gameStatus,
     moveHistory: [...state.moveHistory],
     quantumMode: state.quantumMode,
     maxSuperpositions: state.maxSuperpositions,
-    chess: new Chess(state.chess.fen())
+    lastCollapseResult: state.lastCollapseResult ? { ...state.lastCollapseResult } : undefined,
+    chess: new Chess(state.chess.fen()),
+    result: state.result,
+    resultReason: state.resultReason,
   };
 }
 
-/**
- * Toggle quantum mode
- */
 export function setQuantumMode(state: QuantumGameState, enabled: boolean): QuantumGameState {
   return { ...state, quantumMode: enabled };
 }
 
 /**
- * Generate Quantum FEN - a serialized representation of the game state
- * Format: STANDARD_FEN | TURN | QUANTUM_DATA
- * Quantum data: pieceId:sq1@prob1,sq2@prob2;pieceId2:...
- * Example: rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w | 1 | wN1:f3@50,h3@50
+ * Generate Quantum FEN: STANDARD_FEN | TURN | QUANTUM_DATA.
  */
 export function toQuantumFEN(state: QuantumGameState): string {
   const standardFen = state.chess.fen().split(' ').slice(0, 2).join(' ');
 
-  // Build quantum data for superposition pieces
   const quantumParts: string[] = [];
   for (const [id, piece] of state.pieces) {
     if (piece.isInSuperposition) {
@@ -819,24 +1014,23 @@ export function toQuantumFEN(state: QuantumGameState): string {
   }
 
   const quantumData = quantumParts.length > 0 ? quantumParts.join(';') : '-';
-
   return `${standardFen} | ${state.turnNumber} | ${quantumData}`;
 }
 
 /**
- * Get a human-readable game log
+ * Get a human-readable game log.
  */
 export function getGameLog(state: QuantumGameState): string {
   const lines: string[] = [
-    `=== Quantum Chess Game Log ===`,
+    '=== Quantum Chess Game Log ===',
     `Turn: ${state.turnNumber}`,
     `Current Player: ${state.currentPlayer}`,
     `Status: ${state.gameStatus}`,
     `Quantum Mode: ${state.quantumMode ? 'ON' : 'OFF'}`,
-    ``,
+    '',
     `QFEN: ${toQuantumFEN(state)}`,
-    ``,
-    `=== Move History ===`
+    '',
+    '=== Move History ===',
   ];
 
   for (let i = 0; i < state.moveHistory.length; i++) {
@@ -846,14 +1040,13 @@ export function getGameLog(state: QuantumGameState): string {
       moveStr = `${i + 1}. ${move.piece} SPLIT ${move.from}->${move.to}/${move.to2}`;
     } else if (move.type === 'quantum_capture' && move.collapseResult) {
       const cr = move.collapseResult;
-      moveStr += ` [COLLAPSE: ${cr.pieceId} -> ${cr.collapsedTo} (${Math.round(cr.probability * 100)}%) ${cr.wasCapture ? '✓ Captured' : '✗ Escaped'}]`;
+      moveStr += ` [COLLAPSE: ${cr.pieceId} -> ${cr.collapsedTo} (${Math.round(cr.probability * 100)}%) ${cr.wasCapture ? 'Captured' : 'Escaped'}]`;
     } else if (move.captured) {
       moveStr += ` x${move.captured}`;
     }
     lines.push(moveStr);
   }
 
-  // Superposition pieces
   lines.push('');
   lines.push('=== Superposition Pieces ===');
   for (const [id, piece] of state.pieces) {
@@ -867,4 +1060,3 @@ export function getGameLog(state: QuantumGameState): string {
 
   return lines.join('\n');
 }
-

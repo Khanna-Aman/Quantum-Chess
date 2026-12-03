@@ -1,105 +1,88 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import './OpenGames.css';
 
 interface OpenGame {
   room_id: string;
   max_superpositions: number;
-  created_at: string;
-  waiting_seconds: number;
+  created_at: number;
+  age_seconds: number;
 }
 
 interface OpenGamesProps {
   serverUrl: string;
-  onJoinGame: (roomId: string) => Promise<void>;
-  isConnecting: boolean;
-  serverStatus: 'checking' | 'online' | 'offline';
+  onJoinGame: (roomId: string) => void;
+  disabled?: boolean;
 }
 
-export function OpenGames({ serverUrl, onJoinGame, isConnecting, serverStatus }: OpenGamesProps) {
-  const [openGames, setOpenGames] = useState<OpenGame[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+export function OpenGames({ serverUrl, onJoinGame, disabled }: OpenGamesProps) {
+  const [games, setGames] = useState<OpenGame[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  // Fetch open games and refresh periodically
-  useEffect(() => {
-    if (serverStatus !== 'online') {
-      setOpenGames([]);
-      setIsLoading(false);
-      return;
+  const fetchOpenGames = useCallback(async () => {
+    try {
+      const response = await fetch(`${serverUrl}/api/rooms/open`);
+      if (!response.ok) throw new Error('Failed to load open challenges');
+      const data = await response.json();
+      setGames(data);
+      setError(null);
+    } catch {
+      setError('Unable to fetch open challenges');
+    } finally {
+      setLoading(false);
     }
+  }, [serverUrl]);
 
-    let isMounted = true;
-
-    const fetchOpenGames = async () => {
-      try {
-        const response = await fetch(`${serverUrl}/api/rooms/open`);
-        if (response.ok && isMounted) {
-          const games = await response.json();
-          setOpenGames(games);
-        }
-      } catch {
-        // Silently fail - server might be starting up
-      } finally {
-        if (isMounted) setIsLoading(false);
-      }
-    };
-
+  useEffect(() => {
+    if (disabled) return;
     fetchOpenGames();
-    // Refresh every 5 seconds
-    const refreshInterval = setInterval(fetchOpenGames, 5000);
+    const interval = setInterval(fetchOpenGames, 4000);
+    return () => clearInterval(interval);
+  }, [fetchOpenGames, disabled]);
 
-    return () => {
-      isMounted = false;
-      clearInterval(refreshInterval);
-    };
-  }, [serverUrl, serverStatus]);
-
-  const formatWaitTime = (seconds: number): string => {
-    if (seconds < 60) return `${seconds}s`;
+  const formatAge = (seconds: number): string => {
+    if (seconds < 60) return `${seconds}s ago`;
     const mins = Math.floor(seconds / 60);
-    const secs = seconds % 60;
-    return `${mins}m ${secs}s`;
+    return `${mins}m ago`;
   };
-
-  if (serverStatus !== 'online') {
-    return null;
-  }
 
   return (
     <div className="open-games">
       <div className="open-games-header">
-        <h3>🎯 Open Challenges</h3>
+        <h3>Open Challenges</h3>
         <span className="game-count">
-          {isLoading ? '...' : `${openGames.length} game${openGames.length !== 1 ? 's' : ''}`}
+          {games.length} {games.length === 1 ? 'room' : 'rooms'}
         </span>
       </div>
 
-      {isLoading ? (
-        <div className="open-games-loading">
-          <div className="mini-spinner" />
-          <span>Loading...</span>
-        </div>
-      ) : openGames.length === 0 ? (
+      {disabled ? (
+        <div className="open-games-empty">Waiting for signaling server...</div>
+      ) : loading ? (
+        <div className="open-games-empty">Scanning open rooms...</div>
+      ) : error ? (
+        <div className="open-games-error">{error}</div>
+      ) : games.length === 0 ? (
         <div className="open-games-empty">
-          <p>No open games right now</p>
-          <p className="hint">Create a public game to appear here!</p>
+          <p>No public rooms waiting right now.</p>
+          <p className="open-games-sub">Create a public room or switch to vs Quantum AI to play immediately.</p>
         </div>
       ) : (
         <div className="open-games-list">
-          {openGames.map((game) => (
+          {games.map(game => (
             <div key={game.room_id} className="open-game-item">
-              <div className="game-info">
-                <span className="game-id">{game.room_id}</span>
-                <span className="game-settings">
-                  ⚛️ {game.max_superpositions} superposition{game.max_superpositions !== 1 ? 's' : ''}
+              <div className="game-details">
+                <span className="room-code">{game.room_id}</span>
+                <span className="game-meta">
+                  Max {game.max_superpositions} splits | {formatAge(game.age_seconds)}
                 </span>
-                <span className="waiting-time">⏱️ {formatWaitTime(game.waiting_seconds)}</span>
               </div>
               <button
-                className="join-btn"
+                type="button"
+                className="join-game-btn"
                 onClick={() => onJoinGame(game.room_id)}
-                disabled={isConnecting}
+                disabled={disabled}
               >
-                {isConnecting ? '...' : 'Join'}
+                Join
               </button>
             </div>
           ))}
@@ -108,4 +91,3 @@ export function OpenGames({ serverUrl, onJoinGame, isConnecting, serverStatus }:
     </div>
   );
 }
-

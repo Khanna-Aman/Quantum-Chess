@@ -1,6 +1,6 @@
 /**
- * ParticleField - Interactive particles that react to mouse movement
- * Creates a quantum probability field effect
+ * ParticleField - Subtle ambient quantum field points.
+ * Uses lazy state initialization to avoid synchronous setState inside useEffect.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -23,79 +23,78 @@ interface ParticleFieldProps {
   particleCount?: number;
 }
 
-export function ParticleField({ particleCount = 30 }: ParticleFieldProps) {
+const PARTICLE_COLORS = ['#14b8a6', '#8b5cf6', '#0ea5e9', '#a78bfa'];
+
+function createInitialParticles(count: number): Particle[] {
+  const items: Particle[] = [];
+  for (let i = 0; i < count; i++) {
+    const x = Math.random() * 100;
+    const y = Math.random() * 100;
+    items.push({
+      id: i,
+      x,
+      y,
+      baseX: x,
+      baseY: y,
+      size: Math.random() * 3 + 2,
+      color: PARTICLE_COLORS[i % PARTICLE_COLORS.length]!,
+      animDuration: 2.5 + Math.random() * 2,
+      animDelay: Math.random() * 2,
+    });
+  }
+  return items;
+}
+
+export function ParticleField({ particleCount = 22 }: ParticleFieldProps) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [particles, setParticles] = useState<Particle[]>([]);
-  const [mousePos, setMousePos] = useState({ x: -1000, y: -1000 });
+  const [particles, setParticles] = useState<Particle[]>(() =>
+    createInitialParticles(particleCount)
+  );
+  const mousePosRef = useRef({ x: -1000, y: -1000 });
   const animationRef = useRef<number | undefined>(undefined);
 
-  // Initialize particles
-  useEffect(() => {
-    const colors = ['#00f0ff', '#8b5cf6', '#d946ef', '#06b6d4', '#a855f7'];
-    const newParticles: Particle[] = [];
-
-    for (let i = 0; i < particleCount; i++) {
-      const x = Math.random() * 100;
-      const y = Math.random() * 100;
-      newParticles.push({
-        id: i,
-        x,
-        y,
-        baseX: x,
-        baseY: y,
-        size: Math.random() * 4 + 2,
-        color: colors[Math.floor(Math.random() * colors.length)],
-        animDuration: 2 + Math.random() * 2,
-        animDelay: Math.random() * 2
-      });
-    }
-    setParticles(newParticles);
-  }, [particleCount]);
-
-  // Handle mouse movement
   const handleMouseMove = useCallback((e: React.MouseEvent) => {
     if (!containerRef.current) return;
     const rect = containerRef.current.getBoundingClientRect();
-    setMousePos({
+    mousePosRef.current = {
       x: ((e.clientX - rect.left) / rect.width) * 100,
-      y: ((e.clientY - rect.top) / rect.height) * 100
-    });
+      y: ((e.clientY - rect.top) / rect.height) * 100,
+    };
   }, []);
 
   const handleMouseLeave = useCallback(() => {
-    setMousePos({ x: -1000, y: -1000 });
+    mousePosRef.current = { x: -1000, y: -1000 };
   }, []);
 
-  // Animate particles based on mouse proximity
   useEffect(() => {
     const animate = () => {
-      setParticles(prev => prev.map(particle => {
-        const dx = mousePos.x - particle.baseX;
-        const dy = mousePos.y - particle.baseY;
-        const distance = Math.sqrt(dx * dx + dy * dy);
-        const maxDistance = 25;
+      const mousePos = mousePosRef.current;
+      setParticles(prev =>
+        prev.map(particle => {
+          const dx = mousePos.x - particle.baseX;
+          const dy = mousePos.y - particle.baseY;
+          const distance = Math.sqrt(dx * dx + dy * dy);
+          const maxDistance = 24;
 
-        if (distance < maxDistance && mousePos.x >= 0) {
-          // Push particles away from mouse
-          const force = (maxDistance - distance) / maxDistance;
-          const angle = Math.atan2(dy, dx);
-          const pushX = particle.baseX - Math.cos(angle) * force * 8;
-          const pushY = particle.baseY - Math.sin(angle) * force * 8;
+          if (distance < maxDistance && mousePos.x >= 0) {
+            const force = (maxDistance - distance) / maxDistance;
+            const angle = Math.atan2(dy, dx);
+            const pushX = particle.baseX - Math.cos(angle) * force * 7;
+            const pushY = particle.baseY - Math.sin(angle) * force * 7;
+            return {
+              ...particle,
+              x: particle.x + (pushX - particle.x) * 0.14,
+              y: particle.y + (pushY - particle.y) * 0.14,
+            };
+          }
 
-          return {
-            ...particle,
-            x: particle.x + (pushX - particle.x) * 0.15,
-            y: particle.y + (pushY - particle.y) * 0.15
-          };
-        } else {
-          // Return to base position
           return {
             ...particle,
             x: particle.x + (particle.baseX - particle.x) * 0.08,
-            y: particle.y + (particle.baseY - particle.y) * 0.08
+            y: particle.y + (particle.baseY - particle.y) * 0.08,
           };
-        }
-      }));
+        })
+      );
 
       animationRef.current = requestAnimationFrame(animate);
     };
@@ -106,7 +105,7 @@ export function ParticleField({ particleCount = 30 }: ParticleFieldProps) {
         cancelAnimationFrame(animationRef.current);
       }
     };
-  }, [mousePos]);
+  }, []);
 
   return (
     <div
@@ -114,6 +113,7 @@ export function ParticleField({ particleCount = 30 }: ParticleFieldProps) {
       className="particle-field"
       onMouseMove={handleMouseMove}
       onMouseLeave={handleMouseLeave}
+      aria-hidden="true"
     >
       {particles.map(particle => (
         <motion.div
@@ -125,21 +125,20 @@ export function ParticleField({ particleCount = 30 }: ParticleFieldProps) {
             width: particle.size,
             height: particle.size,
             backgroundColor: particle.color,
-            boxShadow: `0 0 ${particle.size * 2}px ${particle.color}`
+            boxShadow: `0 0 ${particle.size * 2}px ${particle.color}`,
           }}
           animate={{
-            scale: [1, 1.2, 1],
-            opacity: [0.4, 0.7, 0.4]
+            scale: [1, 1.15, 1],
+            opacity: [0.22, 0.42, 0.22],
           }}
           transition={{
             duration: particle.animDuration,
             repeat: Infinity,
-            ease: "easeInOut",
-            delay: particle.animDelay
+            ease: 'easeInOut',
+            delay: particle.animDelay,
           }}
         />
       ))}
     </div>
   );
 }
-
