@@ -1,3 +1,4 @@
+import { CheckIcon, CloseIcon, RefreshIcon } from '../Icons';
 import './RematchModal.css';
 
 interface RematchModalProps {
@@ -8,20 +9,23 @@ interface RematchModalProps {
 export function RematchModal({ onAccept, onDecline }: RematchModalProps) {
   return (
     <div className="rematch-modal-overlay">
-      <div className="rematch-modal">
-        <div className="rematch-icon">🔄</div>
+      <div className="rematch-modal" role="dialog" aria-modal="true" aria-label="Rematch request">
+        <div className="rematch-icon">
+          <RefreshIcon size={24} />
+        </div>
         <h2>Rematch Request</h2>
-        <p>Your opponent wants a rematch!</p>
+        <p>Your opponent wants a rematch with swapped colors.</p>
         <div className="rematch-actions">
-          <button className="rematch-accept-btn" onClick={onAccept}>
-            ✓ Accept
+          <button type="button" className="rematch-accept-btn" onClick={onAccept}>
+            <CheckIcon size={16} />
+            <span>Accept</span>
           </button>
-          <button className="rematch-decline-btn" onClick={onDecline}>
-            ✗ Decline
+          <button type="button" className="rematch-decline-btn" onClick={onDecline}>
+            <CloseIcon size={16} />
+            <span>Decline</span>
           </button>
         </div>
       </div>
     </div>
   );
 }
-

@@ -166,7 +166,7 @@ async def _cleanup_loop():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Startup/shutdown logic"""
-    # Plain ASCII — emoji in stdout crashes uvicorn on Windows consoles (cp1252).
+    # Plain ASCII only; emoji in stdout crashes uvicorn on Windows consoles (cp1252).
     print("Quantum Chess Signaling Server starting...")
     cleanup_task = asyncio.create_task(_cleanup_loop())
     yield
@@ -183,7 +183,7 @@ app = FastAPI(
 )
 
 # CORS for frontend.
-# The app uses no cookies/auth, so credentials are disabled — that keeps a
+# The app uses no cookies/auth, so credentials are disabled, keeping a
 # wildcard origin valid (browsers reject "*" + credentials). Lock this down to
 # your deployed frontend by setting ALLOWED_ORIGINS="https://you.example.com".
 _origins_env = os.getenv("ALLOWED_ORIGINS", "*").strip()
@@ -230,11 +230,11 @@ async def create_room(request: CreateRoomRequest, http_request: Request):
     # Per-IP rate limit to prevent room-spam abuse
     ip = http_request.client.host if http_request.client else "unknown"
     if not _check_rate_limit(ip):
-        raise HTTPException(status_code=429, detail="Too many rooms created — slow down")
+        raise HTTPException(status_code=429, detail="Too many rooms created; please slow down")
 
     # Capacity guard so memory can't be exhausted on a small free instance
     if len(rooms) >= MAX_ROOMS:
-        raise HTTPException(status_code=503, detail="Server at capacity — try again shortly")
+        raise HTTPException(status_code=503, detail="Server at capacity; try again shortly")
 
     room_id = generate_room_id()
     while room_id in rooms:

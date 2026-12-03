@@ -1,181 +1,193 @@
-/**
- * MoveNotation - Displays chess moves in standard algebraic notation
- * Like chess.com/lichess notation panel with navigation
- */
-
 import { useEffect, useRef } from 'react';
-import type { QuantumGameState, MoveRecord } from '../../engine/ChessEngine';
+import type { MoveRecord } from '../../engine/ChessEngine';
 import './MoveNotation.css';
 
 interface MoveNotationProps {
-  gameState: QuantumGameState;
-  viewingMoveIndex: number | null; // null = live view, number = viewing specific move
-  onNavigate?: (moveIndex: number | null) => void;
-  isGameOver?: boolean;
+  moveHistory: MoveRecord[];
+  viewingMoveIndex: number | null; // null = live position; 0..N-1 = move index
+  onSelectMove: (index: number | null) => void;
 }
 
-function formatMoveNotation(move: MoveRecord, _moveIndex: number): { notation: string; isQuantum: boolean } {
-  // Format piece symbol (uppercase for pieces, empty for pawns)
-  // Piece ID format: wK0 (white King), bN1 (black Knight), wP2 (white Pawn), etc.
-  const pieceChar = move.piece.charAt(1).toUpperCase();
-  const pieceSymbol = pieceChar === 'P' ? '' : pieceChar; // K for King, N for Knight, etc.
-
-  const from = move.from;
-  const to = move.to;
-
-  // Handle different move types
+function formatMove(move: MoveRecord): string {
   if (move.type === 'split' && move.to2) {
-    // Quantum split move: Nf3⟨g5⟩ (superposition)
-    return {
-      notation: `${pieceSymbol}${from}⟨${to}|${move.to2}⟩`,
-      isQuantum: true
-    };
+    const pieceLetter = move.piece.slice(1, 2);
+    const prefix = pieceLetter === 'P' ? '' : pieceLetter;
+    return `${prefix}${move.from}->${move.to}|${move.to2}`;
   }
 
   if (move.type === 'quantum_capture' && move.collapseResult) {
-    // Quantum capture with collapse result
-    const symbol = move.collapseResult.wasCapture ? '×' : '⊘';
-    const prob = Math.round(move.collapseResult.probability * 100);
-    return {
-      notation: `${pieceSymbol}${from}${symbol}${to}[${prob}%]`,
-      isQuantum: true
-    };
+    const tag = move.collapseResult.wasCapture ? 'hit' : 'esc';
+    const base = move.san ?? `${move.from}x${move.to}`;
+    return `${base} (${tag})`;
   }
 
-  if (move.type === 'capture' || move.captured) {
-    // Regular capture: Bxe5
-    return {
-      notation: `${pieceSymbol}${from}×${to}`,
-      isQuantum: false
-    };
+  if (move.san) {
+    return move.san;
   }
 
-  // Check for castling
-  if (move.piece.includes('K')) {
-    if (from === 'e1' && to === 'g1') return { notation: 'O-O', isQuantum: false };
-    if (from === 'e1' && to === 'c1') return { notation: 'O-O-O', isQuantum: false };
-    if (from === 'e8' && to === 'g8') return { notation: 'O-O', isQuantum: false };
-    if (from === 'e8' && to === 'c8') return { notation: 'O-O-O', isQuantum: false };
-  }
-
-  // Regular move: Nf3, e4
-  let notation = `${pieceSymbol}${to}`;
-  if (move.promotion) {
-    notation += `=${move.promotion.charAt(0).toUpperCase()}`;
-  }
-
-  return { notation, isQuantum: false };
+  const pieceLetter = move.piece.slice(1, 2);
+  const pieceSymbol = pieceLetter === 'P' ? '' : pieceLetter;
+  const captureChar = move.captured ? 'x' : '';
+  return `${pieceSymbol}${captureChar}${move.to}`;
 }
 
 export function MoveNotation({
-  gameState,
-  viewingMoveIndex: _viewingMoveIndex,
-  onNavigate: _onNavigate,
-  isGameOver: _isGameOver = false
+  moveHistory,
+  viewingMoveIndex,
+  onSelectMove,
 }: MoveNotationProps) {
-  const scrollRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
 
-  const moves = gameState.moveHistory;
-  const totalMoves = moves.length;
-
-  // Auto-scroll to bottom when new moves are added
   useEffect(() => {
-    if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    if (listRef.current && viewingMoveIndex === null) {
+      listRef.current.scrollTop = listRef.current.scrollHeight;
     }
-  }, [totalMoves]);
+  }, [moveHistory.length, viewingMoveIndex]);
 
-  // Navigation state
-  const isViewingHistory = _viewingMoveIndex !== null;
-  const currentViewIndex = _viewingMoveIndex ?? totalMoves - 1;
-  // const goToStart = () => _onNavigate?.(0);
-  // const goBack = () => _onNavigate?.(Math.max(0, currentViewIndex - 1));
-  // const goForward = () => _onNavigate?.(Math.min(totalMoves - 1, currentViewIndex + 1));
-  // const goToEnd = () => _onNavigate?.(null);
-
-  // Group moves into pairs (white, black)
   const movePairs: Array<{
-    number: number;
-    whiteIndex: number;
-    blackIndex: number;
-    white?: { notation: string; isQuantum: boolean };
-    black?: { notation: string; isQuantum: boolean };
+    moveNumber: number;
+    white?: { move: MoveRecord; index: number };
+    black?: { move: MoveRecord; index: number };
   }> = [];
 
-  for (let i = 0; i < moves.length; i += 2) {
-    const whiteMove = moves[i];
-    const blackMove = moves[i + 1];
-
+  for (let i = 0; i < moveHistory.length; i += 2) {
     movePairs.push({
-      number: Math.floor(i / 2) + 1,
-      whiteIndex: i,
-      blackIndex: i + 1,
-      white: whiteMove ? formatMoveNotation(whiteMove, i) : undefined,
-      black: blackMove ? formatMoveNotation(blackMove, i + 1) : undefined
+      moveNumber: Math.floor(i / 2) + 1,
+      white: moveHistory[i] ? { move: moveHistory[i], index: i } : undefined,
+      black: moveHistory[i + 1] ? { move: moveHistory[i + 1], index: i + 1 } : undefined,
     });
   }
 
+  const totalMoves = moveHistory.length;
+  const currentIndex = viewingMoveIndex ?? totalMoves - 1;
+  const isAtStart = totalMoves === 0 || currentIndex <= 0;
+  const isAtLive = viewingMoveIndex === null;
+
+  const handleFirst = () => {
+    if (totalMoves > 0) onSelectMove(0);
+  };
+
+  const handlePrev = () => {
+    if (totalMoves === 0) return;
+    if (viewingMoveIndex === null) {
+      onSelectMove(Math.max(0, totalMoves - 2));
+    } else if (viewingMoveIndex > 0) {
+      onSelectMove(viewingMoveIndex - 1);
+    }
+  };
+
+  const handleNext = () => {
+    if (viewingMoveIndex === null) return;
+    if (viewingMoveIndex >= totalMoves - 2) {
+      onSelectMove(null);
+    } else {
+      onSelectMove(viewingMoveIndex + 1);
+    }
+  };
+
+  const handleLive = () => {
+    onSelectMove(null);
+  };
+
   return (
-    <aside className="move-notation" aria-label="Move history">
+    <section className="move-notation" aria-label="Move History">
       <div className="notation-header">
-        <span className="notation-title" id="moves-title">📜 Moves</span>
-        <span className="move-total" aria-live="polite">
-          {isViewingHistory ? `${currentViewIndex + 1}/${totalMoves}` : `${totalMoves} moves`}
+        <span className="notation-title">Move Log</span>
+        <span className="move-total">
+          {totalMoves} {totalMoves === 1 ? 'ply' : 'plies'}
         </span>
       </div>
 
-      <div
-        className="notation-body"
-        ref={scrollRef}
-        role="log"
-        aria-labelledby="moves-title"
-        aria-live="polite"
-        aria-atomic="false"
-      >
+      <div className="notation-body" ref={listRef}>
         {movePairs.length === 0 ? (
-          <div className="notation-empty" role="status">Game not started</div>
+          <div className="notation-empty">Make a move to begin recording</div>
         ) : (
-          <div role="list" aria-label="List of moves">
-            {movePairs.map((pair) => (
-              <div key={pair.number} className="notation-row" role="listitem">
-                <span className="move-num" aria-hidden="true">{pair.number}.</span>
-                <span
-                  className={`white-move ${pair.white?.isQuantum ? 'quantum' : ''}`}
-                  aria-label={`Move ${pair.number} white: ${pair.white?.notation || 'pending'}${pair.white?.isQuantum ? ' (quantum)' : ''}`}
+          movePairs.map(pair => (
+            <div key={pair.moveNumber} className="notation-row">
+              <span className="move-num">{pair.moveNumber}.</span>
+              {pair.white ? (
+                <button
+                  type="button"
+                  className={`move-cell white-move ${
+                    pair.white.move.type === 'split' || pair.white.move.type === 'quantum_capture'
+                      ? 'quantum'
+                      : ''
+                  } ${viewingMoveIndex === pair.white.index ? 'viewing' : ''}`}
+                  onClick={() =>
+                    onSelectMove(
+                      pair.white!.index === totalMoves - 1 ? null : pair.white!.index
+                    )
+                  }
                 >
-                  {pair.white?.notation || '...'}
-                </span>
-                <span
-                  className={`black-move ${pair.black?.isQuantum ? 'quantum' : ''}`}
-                  aria-label={pair.black ? `Move ${pair.number} black: ${pair.black.notation}${pair.black.isQuantum ? ' (quantum)' : ''}` : ''}
+                  {formatMove(pair.white.move)}
+                </button>
+              ) : (
+                <span className="move-cell-empty" />
+              )}
+
+              {pair.black ? (
+                <button
+                  type="button"
+                  className={`move-cell black-move ${
+                    pair.black.move.type === 'split' || pair.black.move.type === 'quantum_capture'
+                      ? 'quantum'
+                      : ''
+                  } ${viewingMoveIndex === pair.black.index ? 'viewing' : ''}`}
+                  onClick={() =>
+                    onSelectMove(
+                      pair.black!.index === totalMoves - 1 ? null : pair.black!.index
+                    )
+                  }
                 >
-                  {pair.black?.notation || ''}
-                </span>
-              </div>
-            ))}
-          </div>
+                  {formatMove(pair.black.move)}
+                </button>
+              ) : (
+                <span className="move-cell-empty" />
+              )}
+            </div>
+          ))
         )}
       </div>
 
-      {/* Navigation controls - TODO: Implement history viewing (requires storing position snapshots)
-      {(isGameOver || isViewingHistory || totalMoves > 0) && (
-        <div className="notation-nav">
-          <button onClick={goToStart} disabled={currentViewIndex <= 0} title="First move">
-            ⏮
-          </button>
-          <button onClick={goBack} disabled={currentViewIndex <= 0} title="Previous move">
-            ◀
-          </button>
-          <button onClick={goForward} disabled={currentViewIndex >= totalMoves - 1} title="Next move">
-            ▶
-          </button>
-          <button onClick={goToEnd} disabled={!isViewingHistory} title="Current position">
-            ⏭
-          </button>
-        </div>
-      )}
-      */}
-    </aside>
+      <div className="notation-nav" aria-label="Replay navigation">
+        <button
+          type="button"
+          onClick={handleFirst}
+          disabled={isAtStart}
+          title="First move"
+          aria-label="Jump to first move"
+        >
+          |&lt;
+        </button>
+        <button
+          type="button"
+          onClick={handlePrev}
+          disabled={isAtStart}
+          title="Previous move"
+          aria-label="Previous move"
+        >
+          &lt;
+        </button>
+        <button
+          type="button"
+          onClick={handleNext}
+          disabled={isAtLive}
+          title="Next move"
+          aria-label="Next move"
+        >
+          &gt;
+        </button>
+        <button
+          type="button"
+          onClick={handleLive}
+          disabled={isAtLive}
+          className={!isAtLive ? 'live-return-btn' : ''}
+          title="Return to live board"
+          aria-label="Return to live board"
+        >
+          Live
+        </button>
+      </div>
+    </section>
   );
 }
-

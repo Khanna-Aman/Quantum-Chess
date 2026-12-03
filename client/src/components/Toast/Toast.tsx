@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { CloseIcon } from '../Icons';
 import './Toast.css';
 
 export type ToastType = 'info' | 'success' | 'warning' | 'error';
@@ -7,7 +8,7 @@ export interface ToastMessage {
   id: string;
   type: ToastType;
   message: string;
-  duration?: number; // ms, 0 = persistent
+  duration?: number;
 }
 
 interface ToastProps {
@@ -15,11 +16,11 @@ interface ToastProps {
   onDismiss: (id: string) => void;
 }
 
-const ICONS: Record<ToastType, string> = {
-  info: 'ℹ️',
-  success: '✅',
-  warning: '⚠️',
-  error: '❌'
+const LABELS: Record<ToastType, string> = {
+  info: 'INFO',
+  success: 'OK',
+  warning: 'NOTE',
+  error: 'ERR',
 };
 
 function Toast({ toast, onDismiss }: ToastProps) {
@@ -31,10 +32,17 @@ function Toast({ toast, onDismiss }: ToastProps) {
   }, [toast.id, toast.duration, onDismiss]);
 
   return (
-    <div className={`toast toast-${toast.type}`}>
-      <span className="toast-icon">{ICONS[toast.type]}</span>
+    <div className={`toast toast-${toast.type}`} role="status">
+      <span className="toast-badge">{LABELS[toast.type]}</span>
       <span className="toast-message">{toast.message}</span>
-      <button className="toast-close" onClick={() => onDismiss(toast.id)}>×</button>
+      <button
+        type="button"
+        className="toast-close"
+        onClick={() => onDismiss(toast.id)}
+        aria-label="Dismiss notification"
+      >
+        <CloseIcon size={14} />
+      </button>
     </div>
   );
 }
@@ -53,4 +61,3 @@ export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
     </div>
   );
 }
-

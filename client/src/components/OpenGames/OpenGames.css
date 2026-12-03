@@ -1,160 +1,106 @@
 .open-games {
-  margin-top: 20px;
-  padding: 16px;
-  background: rgba(255, 255, 255, 0.03);
-  border-radius: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  margin-top: 4px;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 14px;
 }
 
 .open-games-header {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  margin-bottom: 12px;
+  justify-content: space-between;
+  margin-bottom: 10px;
 }
 
 .open-games-header h3 {
-  margin: 0;
-  font-size: 1em;
-  color: #e0e0e0;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--text-primary);
 }
 
 .game-count {
-  font-size: 0.85em;
-  color: #888;
-  background: rgba(255, 255, 255, 0.05);
-  padding: 4px 10px;
-  border-radius: 12px;
+  font-family: 'JetBrains Mono', 'SF Mono', monospace;
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
+  padding: 2px 8px;
+  border-radius: 999px;
 }
 
-.open-games-loading {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  padding: 20px;
-  color: #888;
-}
-
-.mini-spinner {
-  width: 16px;
-  height: 16px;
-  border: 2px solid rgba(255, 255, 255, 0.1);
-  border-top-color: #667eea;
-  border-radius: 50%;
-  animation: spin 1s linear infinite;
-}
-
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.open-games-empty {
+.open-games-empty,
+.open-games-error {
   text-align: center;
-  padding: 20px;
-  color: #666;
+  padding: 16px 12px;
+  border-radius: 10px;
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  font-size: 0.84rem;
 }
 
 .open-games-empty p {
   margin: 0;
 }
 
-.open-games-empty .hint {
-  font-size: 0.85em;
-  margin-top: 8px;
-  color: #555;
+.open-games-sub {
+  margin-top: 4px !important;
+  font-size: 0.76rem;
+}
+
+.open-games-error {
+  color: var(--danger);
 }
 
 .open-games-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-height: 200px;
+  max-height: 180px;
   overflow-y: auto;
 }
 
 .open-game-item {
   display: flex;
+  align-items: center;
   justify-content: space-between;
-  align-items: center;
+  gap: 10px;
   padding: 10px 12px;
-  background: rgba(255, 255, 255, 0.05);
-  border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  transition: all 0.2s ease;
+  border-radius: 10px;
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
 }
 
-.open-game-item:hover {
-  background: rgba(255, 255, 255, 0.08);
-  border-color: rgba(102, 126, 234, 0.3);
-}
-
-.game-info {
+.game-details {
   display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 2px;
 }
 
-.game-id {
-  font-family: monospace;
+.room-code {
+  font-family: 'JetBrains Mono', 'SF Mono', monospace;
+  font-weight: 700;
+  color: var(--accent-primary);
+  font-size: 0.9rem;
+  letter-spacing: 0.08em;
+}
+
+.game-meta {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.join-game-btn {
+  padding: 7px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--accent-primary);
+  background: var(--accent-primary-tint);
+  color: var(--accent-primary);
   font-weight: 600;
-  color: #e0e0e0;
-  background: rgba(102, 126, 234, 0.2);
-  padding: 2px 8px;
-  border-radius: 4px;
-}
-
-.game-settings {
-  font-size: 0.85em;
-  color: #a0a0a0;
-}
-
-.waiting-time {
-  font-size: 0.8em;
-  color: #888;
-}
-
-.join-btn {
-  padding: 6px 16px;
-  font-size: 0.9em;
-  font-weight: 600;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-  color: white;
-  border: none;
-  border-radius: 6px;
+  font-size: 0.82rem;
   cursor: pointer;
-  transition: all 0.2s ease;
 }
 
-.join-btn:hover:not(:disabled) {
-  transform: translateY(-1px);
-  box-shadow: 0 4px 12px rgba(102, 126, 234, 0.4);
+.join-game-btn:hover:not(:disabled) {
+  background: var(--accent-primary);
+  color: #ffffff;
 }
-
-.join-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-/* Scrollbar styling */
-.open-games-list::-webkit-scrollbar {
-  width: 6px;
-}
-
-.open-games-list::-webkit-scrollbar-track {
-  background: rgba(255, 255, 255, 0.05);
-  border-radius: 3px;
-}
-
-.open-games-list::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.2);
-  border-radius: 3px;
-}
-
-.open-games-list::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.3);
-}
-

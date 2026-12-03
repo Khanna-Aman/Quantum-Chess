@@ -18,7 +18,7 @@ interface FloatingPiece {
   isQuantum: boolean;
 }
 
-// Decorative random layout — computed once at module load so it stays stable
+// Decorative random layout, computed once at module load so it stays stable
 // across re-renders and never runs impure code during render.
 const FLOATING_PIECES: FloatingPiece[] = Array.from({ length: 15 }, (_, i) => ({
   id: i,

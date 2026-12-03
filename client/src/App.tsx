@@ -1,72 +1,85 @@
-import { useEffect, useRef, useState } from 'react';
-import { Chessboard } from './components/Chessboard';
-import { GameEndScreen } from './components/GameEndScreen';
-import { Lobby } from './components/Lobby';
-import { MoveNotation } from './components/MoveNotation';
-import { RematchModal } from './components/RematchModal';
-import { RulesModal } from './components/RulesModal/RulesModal';
-import { ToastContainer } from './components/Toast';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useChessGame } from './hooks/useChessGame';
 import { useToast } from './hooks/useToast';
+import { Lobby } from './components/Lobby';
+import { Chessboard } from './components/Chessboard';
+import { RematchModal } from './components/RematchModal';
+import { RulesModal } from './components/RulesModal';
+import { MoveNotation } from './components/MoveNotation';
+import { GameEndScreen } from './components/GameEndScreen';
+import { ToastContainer } from './components/Toast';
+import {
+  ArrowLeftIcon,
+  AtomIcon,
+  CheckIcon,
+  CopyIcon,
+  FlagIcon,
+  FlipIcon,
+  HelpIcon,
+  MoonIcon,
+  RefreshIcon,
+  SplitIcon,
+  SunIcon,
+} from './components/Icons';
+import {
+  getActiveSuperpositionCount,
+  getGameLog,
+  posToSquare,
+  toQuantumFEN,
+} from './engine/ChessEngine';
 import './App.css';
 
-// Server URL - use environment variable or default to localhost
-const SERVER_URL = import.meta.env.VITE_SERVER_URL || 'http://localhost:8000';
+const SERVER_URL =
+  import.meta.env.VITE_SERVER_URL ||
+  (import.meta.env.DEV ? window.location.origin : 'http://localhost:8000');
 
-// Format milliseconds to MM:SS or M:SS.s for low time
-function formatTime(ms: number): string {
-  if (ms <= 0) return '0:00';
-
-  const totalSeconds = Math.floor(ms / 1000);
+function formatClock(ms: number): string {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
-
-  // Show tenths of seconds when under 20 seconds
-  if (totalSeconds < 20) {
+  if (totalSeconds < 10) {
     const tenths = Math.floor((ms % 1000) / 100);
     return `${minutes}:${seconds.toString().padStart(2, '0')}.${tenths}`;
   }
-
   return `${minutes}:${seconds.toString().padStart(2, '0')}`;
 }
 
-// Chess Clock Component
-interface ChessClockProps {
-  timeMs: number;
-  isActive: boolean;
-  label: string;
-  isOpponent?: boolean;
+function getInitialTheme(): 'dark' | 'light' {
+  try {
+    const saved = window.localStorage.getItem('quantum-chess-theme');
+    if (saved === 'light' || saved === 'dark') return saved;
+  } catch {
+    // Ignore storage access restrictions
+  }
+  return 'dark';
 }
 
-function ChessClock({ timeMs, isActive, label, isOpponent = false }: ChessClockProps) {
-  const isLowTime = timeMs < 30000; // Under 30 seconds
-  const isCritical = timeMs < 10000; // Under 10 seconds
+export function App() {
+  const [theme, setTheme] = useState<'dark' | 'light'>(getInitialTheme);
+  const [showResignConfirm, setShowResignConfirm] = useState(false);
+  const [showRulesModal, setShowRulesModal] = useState(false);
+  const [endScreenDismissed, setEndScreenDismissed] = useState(false);
+  const [viewingMoveIndex, setViewingMoveIndex] = useState<number | null>(null);
+  const [copiedLog, setCopiedLog] = useState(false);
 
-  return (
-    <div
-      className={`chess-clock ${isActive ? 'active' : ''} ${isLowTime ? 'low-time' : ''} ${isCritical ? 'critical' : ''} ${isOpponent ? 'opponent' : 'player'}`}
-      role="timer"
-      aria-label={`${label} time: ${formatTime(timeMs)}`}
-    >
-      <div className="clock-label">{label}</div>
-      <div className="clock-time">{formatTime(timeMs)}</div>
-    </div>
-  );
-}
-
-function App() {
-  // Toast notifications
-  const { toasts, removeToast, success, error: showError, warning, info } = useToast();
+  const { toasts, addToast, removeToast } = useToast();
 
   const {
+    gameMode,
     gameState,
+    snapshots,
     playerColor,
+    boardOrientation,
+    botDifficulty,
+    botThinking,
+    autoFlipLocal,
+    setAutoFlipLocal,
     connectionState,
     roomId,
     error,
     isMyTurn,
     isConnected,
-    isGameOver: gameOver,
+    isGameOver,
     quantumMode,
     lastCollapse,
     splitMode,
@@ -76,6 +89,9 @@ function App() {
     rematchReceived,
     peerDisconnected,
     timerState,
+    timeControl,
+    startBotGame,
+    startLocalGame,
     createRoom,
     joinRoom,
     executeMove,
@@ -85,297 +101,547 @@ function App() {
     resign,
     requestRematch,
     acceptRematch,
-    declineRematch
+    declineRematch,
   } = useChessGame({ serverUrl: SERVER_URL });
 
-  // Track if we've shown the connected message
-  const hasShownConnectedRef = useRef(false);
-
-  // Move navigation state (null = live view)
-  const [viewingMoveIndex, setViewingMoveIndex] = useState<number | null>(null);
-
-  // Resign confirmation state
-  const [showResignConfirm, setShowResignConfirm] = useState(false);
-
-  // Rules modal state
-  const [showRulesModal, setShowRulesModal] = useState(false);
-
-  // Game end modal dismissed state
-  const [gameEndDismissed, setGameEndDismissed] = useState(false);
-
-  // Show toast notifications for state changes
+  // Sync theme attribute to <html>
   useEffect(() => {
-    if (error) {
-      showError(error);
+    document.documentElement.dataset.theme = theme;
+    try {
+      window.localStorage.setItem('quantum-chess-theme', theme);
+    } catch {
+      // Ignore storage access restrictions
     }
-  }, [error, showError]);
+  }, [theme]);
 
-  // Show collapse notification as toast
+  const toggleTheme = useCallback(() => {
+    setTheme(prev => (prev === 'dark' ? 'light' : 'dark'));
+  }, []);
+
+  // Reset history view and dismissed end-screen whenever move count resets or advances
+  const moveCount = gameState?.moveHistory.length ?? 0;
   useEffect(() => {
-    if (lastCollapse) {
-      const emoji = lastCollapse.wasCapture ? '💥' : '👻';
-      const result = lastCollapse.wasCapture ? 'Captured!' : 'Escaped!';
-      const msg = `${emoji} ${lastCollapse.pieceId} → ${lastCollapse.collapsedTo} (${Math.round(lastCollapse.probability * 100)}%) ${result}`;
-      if (lastCollapse.wasCapture) {
-        success(msg, 4000);
-      } else {
-        warning(msg, 4000);
+    const t = setTimeout(() => {
+      setViewingMoveIndex(null);
+      if (moveCount === 0) {
+        setEndScreenDismissed(false);
       }
-    }
-  }, [lastCollapse, success, warning]);
+    }, 0);
+    return () => clearTimeout(t);
+  }, [moveCount]);
 
+  // Keyboard shortcuts: Escape closes overlays/split mode, Left/Right step history
   useEffect(() => {
-    // Only show "Connected" once per session
-    if (isConnected && gameState && !hasShownConnectedRef.current) {
-      hasShownConnectedRef.current = true;
-      success('Connected! Game started.', 3000);
-    }
-    // Reset when disconnected
-    if (!isConnected) {
-      hasShownConnectedRef.current = false;
-    }
-  }, [isConnected, gameState, success]);
+    if (!gameState) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (showResignConfirm) setShowResignConfirm(false);
+        else if (showRulesModal) setShowRulesModal(false);
+        else if (splitMode) toggleSplitMode();
+        return;
+      }
 
-  useEffect(() => {
-    if (connectionState === 'connecting') {
-      info('Connecting to peer...', 3000);
-    }
-  }, [connectionState, info]);
+      if (showResignConfirm || showRulesModal || rematchReceived) return;
+      const total = gameState.moveHistory.length;
+      if (total === 0) return;
 
-  // Reset game end dismissed state when game status changes to game over
-  // (The GameEndScreen modal handles showing the result, no toast needed)
-  useEffect(() => {
-    if (gameState?.gameStatus && gameState.gameStatus !== 'active') {
-      setGameEndDismissed(false);
-    }
-  }, [gameState?.gameStatus]);
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        setViewingMoveIndex(prev => {
+          if (prev === null) return Math.max(0, total - 2);
+          return Math.max(0, prev - 1);
+        });
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        setViewingMoveIndex(prev => {
+          if (prev === null) return null;
+          if (prev >= total - 2) return null;
+          return prev + 1;
+        });
+      }
+    };
 
-  // Show lobby if not in a game
-  // BUT: If peer disconnected, stay in game to show the "connection lost" overlay
-  if (!gameState || (!isConnected && !peerDisconnected)) {
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [gameState, showResignConfirm, showRulesModal, rematchReceived, splitMode, toggleSplitMode]);
+
+  const handleCopyLog = useCallback(() => {
+    if (!gameState) return;
+    const log = getGameLog(gameState);
+    navigator.clipboard?.writeText(log).then(() => {
+      setCopiedLog(true);
+      addToast('success', 'Game log and QFEN copied to clipboard', 2400);
+      setTimeout(() => setCopiedLog(false), 1800);
+    });
+  }, [gameState, addToast]);
+
+  const handleCopyQfen = useCallback(() => {
+    if (!gameState) return;
+    const qfen = toQuantumFEN(gameState);
+    navigator.clipboard?.writeText(qfen).then(() => {
+      addToast('info', 'Quantum FEN copied to clipboard', 2200);
+    });
+  }, [gameState, addToast]);
+
+  const activeWavefunctions = useMemo(() => {
+    if (!gameState) return [];
+    const list: Array<{
+      id: string;
+      owner: 'white' | 'black';
+      type: string;
+      ket: string;
+    }> = [];
+    for (const [, piece] of gameState.pieces) {
+      if (!piece.isInSuperposition) continue;
+      const terms = piece.positions
+        .filter(p => p.probability > 0.01)
+        .map(p => `${Math.round(p.probability * 100)}% |${posToSquare(p.position)}⟩`)
+        .join(' + ');
+      list.push({
+        id: piece.id,
+        owner: piece.owner,
+        type: piece.type,
+        ket: terms,
+      });
+    }
+    return list;
+  }, [gameState]);
+
+  const inLobby = !isConnected || !gameState;
+
+  if (inLobby) {
     return (
       <>
+        <a href="#main-content" className="skip-link">
+          Skip to main content
+        </a>
+        <div id="main-content">
+          <Lobby
+            roomId={roomId}
+            connectionState={connectionState}
+            error={error}
+            serverUrl={SERVER_URL}
+            theme={theme}
+            onToggleTheme={toggleTheme}
+            onStartBot={startBotGame}
+            onStartLocal={startLocalGame}
+            onCreateRoom={createRoom}
+            onJoinRoom={joinRoom}
+            onCancel={disconnect}
+            onOpenRules={() => setShowRulesModal(true)}
+          />
+        </div>
+        <RulesModal isOpen={showRulesModal} onClose={() => setShowRulesModal(false)} />
         <ToastContainer toasts={toasts} onDismiss={removeToast} />
-        <Lobby
-          onCreateRoom={createRoom}
-          onJoinRoom={joinRoom}
-          onCancel={roomId ? disconnect : undefined}
-          roomId={roomId}
-          isConnecting={connectionState === 'connecting'}
-          isConnected={isConnected}
-          error={error}
-          serverUrl={SERVER_URL}
-        />
       </>
     );
   }
 
-  // Show game
+  const activeControlColor =
+    gameMode === 'local' ? gameState.currentPlayer : playerColor;
+  const topColor: 'white' | 'black' = boardOrientation === 'white' ? 'black' : 'white';
+  const bottomColor: 'white' | 'black' = boardOrientation;
+
+  const isTimed = timeControl.minutes > 0;
+  const topTimeMs = topColor === 'white' ? timerState.whiteTimeMs : timerState.blackTimeMs;
+  const bottomTimeMs = bottomColor === 'white' ? timerState.whiteTimeMs : timerState.blackTimeMs;
+
+  const topLabel =
+    gameMode === 'bot'
+      ? topColor === playerColor
+        ? `You (${topColor})`
+        : `QuantumBot (${botDifficulty})`
+      : gameMode === 'local'
+        ? `${topColor === 'white' ? 'White' : 'Black'} Player`
+        : topColor === playerColor
+          ? `You (${topColor})`
+          : `Opponent (${topColor})`;
+
+  const bottomLabel =
+    gameMode === 'bot'
+      ? bottomColor === playerColor
+        ? `You (${bottomColor})`
+        : `QuantumBot (${botDifficulty})`
+      : gameMode === 'local'
+        ? `${bottomColor === 'white' ? 'White' : 'Black'} Player`
+        : bottomColor === playerColor
+          ? `You (${bottomColor})`
+          : `Opponent (${bottomColor})`;
+
+  const activeSuperpositionsForMover = getActiveSuperpositionCount(
+    gameState,
+    activeControlColor
+  );
+  const splitLimitReached = activeSuperpositionsForMover >= gameState.maxSuperpositions;
+
+  const historySnapshot =
+    viewingMoveIndex !== null && snapshots[viewingMoveIndex + 1]
+      ? snapshots[viewingMoveIndex + 1]
+      : null;
+
+  const latestSnapshot = snapshots[snapshots.length - 1];
+
+  const modeBadgeLabel =
+    gameMode === 'bot'
+      ? `Quantum AI (${botDifficulty})`
+      : gameMode === 'local'
+        ? 'Pass & Play'
+        : `WebRTC Room ${roomId ?? ''}`;
+
+  const statusText = isGameOver
+    ? 'Match Complete'
+    : botThinking
+      ? 'QuantumBot thinking...'
+      : gameMode === 'local'
+        ? `${gameState.currentPlayer === 'white' ? 'White' : 'Black'} to move`
+        : isMyTurn
+          ? 'Your turn'
+          : "Opponent's turn";
+
   return (
-    <>
-      <ToastContainer toasts={toasts} onDismiss={removeToast} />
+    <div className="game-shell">
+      <a href="#board-main" className="skip-link">
+        Skip to chessboard
+      </a>
 
-      <div className="game-container" role="main" aria-label="Quantum Chess Game">
-        <header className="game-info" role="banner">
-          <div className="player-info" aria-label={`Playing as ${playerColor}`}>
-            Playing as: <strong>{playerColor}</strong>
-            {quantumMode && <span className="quantum-badge" aria-label="Quantum mode enabled">⚛️ Quantum</span>}
-          </div>
-          <div
-            className="turn-info"
-            role="status"
-            aria-live="polite"
-            aria-label={gameOver
-              ? `Game Over: ${gameState.gameStatus.replace('_', ' ')}`
-              : isMyTurn ? "Your turn" : "Opponent's turn"
-            }
+      {/* Studio Top Bar */}
+      <header className="studio-topbar">
+        <div className="topbar-left">
+          <button
+            type="button"
+            className="topbar-btn"
+            onClick={disconnect}
+            aria-label="Back to lobby"
           >
-            {gameOver
-              ? `Game Over: ${gameState.gameStatus.replace('_', ' ')}`
-              : isMyTurn ? "🎯 Your turn" : "⏳ Opponent's turn"
-            }
+            <ArrowLeftIcon size={15} />
+            <span>Lobby</span>
+          </button>
+          <div className="topbar-mode-chip">
+            <AtomIcon size={15} />
+            <span>{modeBadgeLabel}</span>
           </div>
-          {gameState.chess.isCheck() && !gameOver && (
-            <div className="check-warning" role="alert" aria-live="assertive">⚠️ Check!</div>
-          )}
-
-        </header>
-
-        <div className="board-and-notation" role="region" aria-label="Chess board and move history">
-          <div className="board-with-clocks">
-            {/* Opponent's Clock - above board, aligned right (h-file) */}
-            <div className="clock-row opponent-clock-row">
-              <ChessClock
-                timeMs={playerColor === 'white' ? timerState.blackTimeMs : timerState.whiteTimeMs}
-                isActive={timerState.activeColor === (playerColor === 'white' ? 'black' : 'white')}
-                label="Opponent"
-                isOpponent
-              />
-            </div>
-
-            <Chessboard
-              gameState={gameState}
-              playerColor={playerColor}
-              isMyTurn={isMyTurn}
-              onMove={executeMove}
-              splitMode={splitMode}
-              splitFrom={splitFrom}
-              splitTo1={splitTo1}
-              onSplitSelection={handleSplitSelection}
-            />
-
-            {/* Player's Clock - below board, aligned left (a-file) */}
-            <div className="clock-row player-clock-row">
-              <ChessClock
-                timeMs={playerColor === 'white' ? timerState.whiteTimeMs : timerState.blackTimeMs}
-                isActive={timerState.activeColor === playerColor}
-                label="You"
-              />
-            </div>
-          </div>
-
-          <MoveNotation
-            gameState={gameState}
-            viewingMoveIndex={viewingMoveIndex}
-            onNavigate={setViewingMoveIndex}
-            isGameOver={gameOver}
-          />
         </div>
 
-        <nav className="game-controls" role="toolbar" aria-label="Game controls">
-
-          <div className="move-count" aria-label={`Current move: ${gameState.turnNumber}`}>Move: {gameState.turnNumber}</div>
-
-          {/* Quantum controls */}
-          {quantumMode && isMyTurn && !gameOver && (
-            <button
-              className={`split-btn ${splitMode ? 'active' : ''}`}
-              onClick={toggleSplitMode}
-              aria-pressed={splitMode}
-              aria-label={splitMode ? 'Cancel split move mode' : 'Enable split move mode'}
-            >
-              {splitMode ? '❌ Cancel Split' : '⚛️ Split Move'}
-            </button>
+        <div className="topbar-center">
+          <span
+            className={`status-pill ${
+              isGameOver
+                ? 'ended'
+                : botThinking
+                  ? 'thinking'
+                  : isMyTurn
+                    ? 'active-turn'
+                    : 'waiting-turn'
+            }`}
+            role="status"
+            aria-live="polite"
+          >
+            {statusText}
+          </span>
+          {gameState.chess.isCheck() && !isGameOver && (
+            <span className="check-pill" role="alert">
+              CHECK
+            </span>
           )}
+        </div>
 
-          {/* Resign button */}
-          {!gameOver && (
-            <button
-              className="resign-btn"
-              onClick={() => setShowResignConfirm(true)}
-              aria-label="Resign game"
-            >
-              🏳️ Resign
-            </button>
-          )}
+        <div className="topbar-right">
+          <button
+            type="button"
+            className="topbar-btn"
+            onClick={toggleTheme}
+            aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+          >
+            {theme === 'dark' ? <SunIcon size={15} /> : <MoonIcon size={15} />}
+            <span className="hide-xs">{theme === 'dark' ? 'Light' : 'Dark'}</span>
+          </button>
+          <button
+            type="button"
+            className="topbar-btn"
+            onClick={() => setShowRulesModal(true)}
+            aria-label="Open rules"
+          >
+            <HelpIcon size={15} />
+            <span className="hide-xs">Rules</span>
+          </button>
+        </div>
+      </header>
 
-          {/* Rematch button - always visible after game ends */}
-          {gameOver && (
-            <button
-              className={`rematch-btn ${rematchRequested ? 'pending' : ''}`}
-              onClick={requestRematch}
-              disabled={rematchRequested}
-              aria-label={rematchRequested ? 'Waiting for opponent to accept rematch' : 'Request rematch'}
-            >
-              {rematchRequested ? '⏳ Waiting...' : '🔄 Rematch'}
-            </button>
-          )}
-        </nav>
-
-        {/* Resign confirmation popup */}
-        {showResignConfirm && (
-          <div className="resign-overlay" role="dialog" aria-modal="true" aria-labelledby="resign-title">
-            <div className="resign-popup">
-              <h3 id="resign-title">🏳️ Resign Game?</h3>
-              <p>Are you sure you want to resign? This will give your opponent the win.</p>
-              <div className="resign-buttons" role="group" aria-label="Resign confirmation buttons">
-                <button
-                  className="resign-confirm"
-                  onClick={() => {
-                    resign();
-                    setShowResignConfirm(false);
-                  }}
-                  aria-label="Confirm resignation"
-                >
-                  Yes, Resign
-                </button>
-                <button
-                  className="resign-cancel"
-                  onClick={() => setShowResignConfirm(false)}
-                  aria-label="Cancel resignation"
-                >
-                  Cancel
-                </button>
-              </div>
+      {/* Main Tabletop + Studio Sidebar */}
+      <main id="board-main" className="studio-workspace">
+        <div className="board-column">
+          {/* Top Player Bar */}
+          <div
+            className={`player-bar ${
+              !isGameOver && gameState.currentPlayer === topColor ? 'is-turn' : ''
+            }`}
+          >
+            <div className="player-ident">
+              <span className={`color-swatch ${topColor}`} aria-hidden="true" />
+              <span className="player-name">{topLabel}</span>
             </div>
+            {isTimed ? (
+              <div
+                className={`clock-readout ${
+                  timerState.activeColor === topColor ? 'running' : ''
+                } ${topTimeMs < 30000 ? 'low' : ''} ${topTimeMs < 10000 ? 'critical' : ''}`}
+              >
+                {formatClock(topTimeMs)}
+              </div>
+            ) : (
+              <span className="untimed-tag">Untimed</span>
+            )}
           </div>
-        )}
 
-        {/* Peer disconnected overlay - game ends when connection is lost */}
-        {peerDisconnected && !gameOver && (
-          <div className="peer-disconnected-overlay" role="alertdialog" aria-modal="true" aria-labelledby="disconnect-title">
-            <div className="peer-disconnected-popup">
-              <div className="disconnect-icon" aria-hidden="true">📡</div>
-              <h3 id="disconnect-title">Connection Lost</h3>
-              <p>The connection to your opponent was lost. The game has ended.</p>
-              <button className="back-btn" onClick={disconnect} aria-label="Return to lobby">
-                ← Back to Lobby
+          {/* Responsive Chessboard */}
+          <Chessboard
+            gameState={gameState}
+            boardOrientation={boardOrientation}
+            activeControlColor={activeControlColor}
+            isMyTurn={isMyTurn}
+            onMove={executeMove}
+            splitMode={splitMode}
+            splitFrom={splitFrom}
+            splitTo1={splitTo1}
+            onSplitSelection={handleSplitSelection}
+            historySnapshot={historySnapshot}
+            lastMove={latestSnapshot?.lastMove}
+          />
+
+          {/* Bottom Player Bar */}
+          <div
+            className={`player-bar ${
+              !isGameOver && gameState.currentPlayer === bottomColor ? 'is-turn' : ''
+            }`}
+          >
+            <div className="player-ident">
+              <span className={`color-swatch ${bottomColor}`} aria-hidden="true" />
+              <span className="player-name">{bottomLabel}</span>
+            </div>
+            {isTimed ? (
+              <div
+                className={`clock-readout ${
+                  timerState.activeColor === bottomColor ? 'running' : ''
+                } ${bottomTimeMs < 30000 ? 'low' : ''} ${bottomTimeMs < 10000 ? 'critical' : ''}`}
+              >
+                {formatClock(bottomTimeMs)}
+              </div>
+            ) : (
+              <span className="untimed-tag">Untimed</span>
+            )}
+          </div>
+
+          {/* Action Bar */}
+          <div className="action-bar">
+            {quantumMode && !isGameOver && (
+              <button
+                type="button"
+                className={`action-btn split-action ${splitMode ? 'active' : ''}`}
+                onClick={toggleSplitMode}
+                disabled={!isMyTurn || viewingMoveIndex !== null || (!splitMode && splitLimitReached)}
+                title={
+                  splitLimitReached
+                    ? `Active superposition limit (${gameState.maxSuperpositions}) reached`
+                    : 'Split a piece into 50/50 superposition'
+                }
+              >
+                <SplitIcon size={16} />
+                <span>
+                  {splitMode
+                    ? 'Cancel Split'
+                    : `Split Move (${activeSuperpositionsForMover}/${gameState.maxSuperpositions})`}
+                </span>
+              </button>
+            )}
+
+            {gameMode === 'local' && (
+              <button
+                type="button"
+                className={`action-btn ${autoFlipLocal ? 'toggled' : ''}`}
+                onClick={() => setAutoFlipLocal(prev => !prev)}
+                title="Toggle auto-flip board between turns"
+              >
+                <FlipIcon size={15} />
+                <span>{autoFlipLocal ? 'Auto-Flip: On' : 'Auto-Flip: Off'}</span>
+              </button>
+            )}
+
+            {!isGameOver ? (
+              <button
+                type="button"
+                className="action-btn danger-action"
+                onClick={() => setShowResignConfirm(true)}
+              >
+                <FlagIcon size={15} />
+                <span>Resign</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="action-btn primary-action"
+                onClick={() => {
+                  setEndScreenDismissed(false);
+                  requestRematch();
+                }}
+                disabled={rematchRequested}
+              >
+                <RefreshIcon size={15} />
+                <span>
+                  {rematchRequested
+                    ? 'Rematch Requested...'
+                    : gameMode === 'p2p'
+                      ? 'Request Rematch'
+                      : 'Play Again'}
+                </span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Studio Telemetry & Notation Column */}
+        <aside className="studio-sidebar" aria-label="Quantum state and notation">
+          {/* Wavefunction Monitor */}
+          <section className="wavefunction-card">
+            <div className="card-header">
+              <div className="card-title-row">
+                <AtomIcon size={16} />
+                <h2>Wavefunction State</h2>
+              </div>
+              <span className="quantum-cap-badge">
+                {quantumMode ? `Cap ${gameState.maxSuperpositions}/side` : 'Classical'}
+              </span>
+            </div>
+
+            {activeWavefunctions.length === 0 ? (
+              <p className="wf-empty">
+                No pieces currently in superposition. Click <strong>Split Move</strong> to branch a
+                Knight, Bishop, Rook, or Queen across two squares.
+              </p>
+            ) : (
+              <ul className="wf-list">
+                {activeWavefunctions.map(item => (
+                  <li key={item.id} className="wf-item">
+                    <span className={`wf-piece-tag ${item.owner}`}>{item.id}</span>
+                    <code className="wf-ket">|ψ⟩ = {item.ket}</code>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {lastCollapse && (
+              <div
+                className={`collapse-telemetry ${lastCollapse.wasCapture ? 'hit' : 'escaped'}`}
+                role="status"
+                aria-live="polite"
+              >
+                <span className="collapse-tag">
+                  {lastCollapse.wasCapture ? 'MEASURED HIT' : 'ESCAPED'}
+                </span>
+                <span>
+                  <strong>{lastCollapse.pieceId}</strong> collapsed to{' '}
+                  <code>{lastCollapse.collapsedTo}</code> (
+                  {Math.round(lastCollapse.probability * 100)}%)
+                </span>
+              </div>
+            )}
+          </section>
+
+          {/* Move History with Snapshot Replay */}
+          <MoveNotation
+            moveHistory={gameState.moveHistory}
+            viewingMoveIndex={viewingMoveIndex}
+            onSelectMove={setViewingMoveIndex}
+          />
+
+          {/* Utilities */}
+          <div className="sidebar-utilities">
+            <button type="button" className="util-btn" onClick={handleCopyQfen}>
+              <CopyIcon size={14} />
+              <span>Copy QFEN</span>
+            </button>
+            <button type="button" className="util-btn" onClick={handleCopyLog}>
+              {copiedLog ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
+              <span>{copiedLog ? 'Copied Log' : 'Copy Log'}</span>
+            </button>
+          </div>
+        </aside>
+      </main>
+
+      {/* Resign Confirmation */}
+      {showResignConfirm && (
+        <div className="modal-overlay" onClick={() => setShowResignConfirm(false)}>
+          <div
+            className="confirm-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Confirm resignation"
+            onClick={e => e.stopPropagation()}
+          >
+            <h3>Resign this match?</h3>
+            <p>Your opponent will be awarded the win immediately.</p>
+            <div className="confirm-buttons">
+              <button
+                type="button"
+                className="confirm-danger"
+                onClick={() => {
+                  setShowResignConfirm(false);
+                  setEndScreenDismissed(false);
+                  resign();
+                }}
+              >
+                Resign
+              </button>
+              <button
+                type="button"
+                className="confirm-cancel"
+                onClick={() => setShowResignConfirm(false)}
+              >
+                Keep Playing
               </button>
             </div>
           </div>
-        )}
+        </div>
+      )}
 
-        {/* Quantum quick tips with help button */}
-        {quantumMode && (
-          <div className="quantum-tips-container">
-            <button className="help-btn-inline" onClick={() => setShowRulesModal(true)} aria-label="Open game rules">
-              ?
+      {/* Rematch Modal (WebRTC PvP) */}
+      {rematchReceived && (
+        <RematchModal onAccept={acceptRematch} onDecline={declineRematch} />
+      )}
+
+      {/* Peer Disconnected Modal */}
+      {peerDisconnected && (
+        <div className="modal-overlay">
+          <div className="confirm-dialog" role="dialog" aria-modal="true">
+            <h3>Opponent Disconnected</h3>
+            <p>The WebRTC peer connection closed and the match ended.</p>
+            <button type="button" className="confirm-primary" onClick={disconnect}>
+              Return to Lobby
             </button>
-            <div className="quantum-instructions">
-              <strong>⚛️ Quick Tips:</strong>
-              <ul>
-                <li><strong>Split:</strong> Put a piece in two places at once (50/50)</li>
-                <li><strong>Capture:</strong> Superposition pieces collapse randomly - they might escape!</li>
-                <li><strong>Limit:</strong> Max {gameState.maxSuperpositions} pieces in superposition per player</li>
-              </ul>
-            </div>
           </div>
-        )}
+        </div>
+      )}
 
-        {/* Help button - only show when not in quantum mode (tips container has its own) */}
-        {!quantumMode && (
-          <button className="help-btn" onClick={() => setShowRulesModal(true)}>
-            ?
-          </button>
-        )}
+      {/* Game End Summary */}
+      {isGameOver && !endScreenDismissed && (
+        <GameEndScreen
+          gameStatus={gameState.gameStatus}
+          resultReason={gameState.resultReason}
+          playerColor={playerColor}
+          gameMode={gameMode}
+          moveCount={gameState.moveHistory.length}
+          rematchRequested={rematchRequested}
+          onRematch={() => {
+            setEndScreenDismissed(false);
+            requestRematch();
+          }}
+          onBackToLobby={disconnect}
+          onDismiss={() => setEndScreenDismissed(true)}
+        />
+      )}
 
-        {/* Rules modal */}
-        <RulesModal isOpen={showRulesModal} onClose={() => setShowRulesModal(false)} />
-
-        {/* Game End modal */}
-        {gameOver && !gameEndDismissed && (
-          <GameEndScreen
-            gameState={gameState}
-            playerColor={playerColor}
-            onOk={() => setGameEndDismissed(true)}
-            onRematch={requestRematch}
-            onBackToLobby={disconnect}
-            rematchRequested={rematchRequested}
-          />
-        )}
-
-        {/* Rematch Request modal - shows when opponent requests rematch */}
-        {rematchReceived && (
-          <RematchModal
-            onAccept={() => {
-              acceptRematch();
-              setGameEndDismissed(false);
-            }}
-            onDecline={declineRematch}
-          />
-        )}
-      </div>
-    </>
+      <RulesModal isOpen={showRulesModal} onClose={() => setShowRulesModal(false)} />
+      <ToastContainer toasts={toasts} onDismiss={removeToast} />
+    </div>
   );
 }
 

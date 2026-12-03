@@ -1,7 +1,7 @@
 /**
- * Tests for ChessEngine.ts — the engine that actually ships in the client.
- * Covers classical chess rules, quantum split/superposition, deterministic
- * collapse, castling, promotion, checkmate, and serialization.
+ * Tests for ChessEngine.ts: classical chess rules, quantum split/superposition,
+ * deterministic collapse, ghost-branch captures, collision invariants, castling,
+ * real promotion, checkmate, and serialization.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -13,6 +13,10 @@ import {
   collapsePiece,
   getBoardPosition,
   getSuperpositionPieces,
+  getLegalMovesFromSquare,
+  getLegalSplitTargets,
+  isLegalMove,
+  canSplitPiece,
   findPieceAtSquare,
   posToSquare,
   squareToPos,
@@ -23,7 +27,6 @@ import {
   type QuantumPiece,
 } from './ChessEngine';
 
-/** Find the (single) piece currently in superposition, if any. */
 function findSuperposition(state: QuantumGameState): QuantumPiece | undefined {
   for (const [, p] of state.pieces) {
     if (p.isInSuperposition) return p;
@@ -31,7 +34,6 @@ function findSuperposition(state: QuantumGameState): QuantumPiece | undefined {
   return undefined;
 }
 
-/** Apply a sequence of classical moves, throwing on the first illegal one. */
 function play(state: QuantumGameState, moves: [Square, Square][], seed = 1): QuantumGameState {
   let s = state;
   for (const [from, to] of moves) {
@@ -89,59 +91,66 @@ describe('classical moves', () => {
 
   it('rejects an illegal move without mutating state', () => {
     const s = createGame();
-    const res = makeMove(s, 'e2', 'e5'); // pawns can't jump 3
+    const res = makeMove(s, 'e2', 'e5');
     expect(res.success).toBe(false);
     expect(res.newState).toBe(s);
   });
 
   it('records classical captures', () => {
-    // 1.e4 d5 2.exd5 — white pawn captures on d5
     let s = play(createGame(), [['e2', 'e4'], ['d7', 'd5']]);
     const res = makeMove(s, 'e4', 'd5');
     expect(res.success).toBe(true);
     s = res.newState;
     expect(findPieceAtSquare(s, 'd5')?.owner).toBe('white');
-    // Black's d-pawn is gone (31 pieces remain)
     expect(s.pieces.size).toBe(31);
   });
 
-  it('promotes a pawn to a queen', () => {
-    // Fabricate a near-promotion by walking a pawn up an open file is long;
-    // instead verify promotion plumbing through a legal capture-promotion later.
-    const s = createGame();
-    // sanity: promotion flag only applied on real promotions
-    const res = makeMove(s, 'e2', 'e4', 'q');
-    expect(res.success).toBe(true);
-    expect(findPieceAtSquare(res.newState, 'e4')?.type).toBe('pawn');
+  it('promotes a pawn on the 8th rank to queen or knight', () => {
+    // Reach 8th rank legally: 1.a4 b5 2.axb5 a6 3.bxa6 Bb7 4.axb7 Nc6 5.bxa8=Q
+    const prePromo = play(createGame(), [
+      ['a2', 'a4'], ['b7', 'b5'],
+      ['a4', 'b5'], ['a7', 'a6'],
+      ['b5', 'a6'], ['c8', 'b7'],
+      ['a6', 'b7'], ['b8', 'c6'],
+    ]);
+    const promoQ = makeMove(prePromo, 'b7', 'a8', 'q');
+    expect(promoQ.success).toBe(true);
+    expect(findPieceAtSquare(promoQ.newState, 'a8')?.type).toBe('queen');
+    expect(promoQ.newState.chess.get('a8')?.type).toBe('q');
+
+    const promoN = makeMove(prePromo, 'b7', 'a8', 'n');
+    expect(promoN.success).toBe(true);
+    expect(findPieceAtSquare(promoN.newState, 'a8')?.type).toBe('knight');
+    expect(promoN.newState.chess.get('a8')?.type).toBe('n');
   });
 });
 
 describe('castling', () => {
   it('kingside castling moves both king and rook', () => {
-    // 1.e4 e5 2.Nf3 Nc6 3.Bc4 Bc5 4.O-O
     let s = play(createGame(), [
       ['e2', 'e4'], ['e7', 'e5'],
       ['g1', 'f3'], ['b8', 'c6'],
       ['f1', 'c4'], ['f8', 'c5'],
     ]);
-    const res = makeMove(s, 'e1', 'g1'); // castle kingside
+    const res = makeMove(s, 'e1', 'g1');
     expect(res.success).toBe(true);
     s = res.newState;
     expect(findPieceAtSquare(s, 'g1')?.type).toBe('king');
-    expect(findPieceAtSquare(s, 'f1')?.type).toBe('rook'); // rook jumped to f1
+    expect(findPieceAtSquare(s, 'f1')?.type).toBe('rook');
     expect(findPieceAtSquare(s, 'h1')).toBeNull();
   });
 });
 
 describe('checkmate detection', () => {
   it("declares black_wins on Fool's mate", () => {
-    // 1.f3 e5 2.g4 Qh4#
     const s = play(createGame(), [
       ['f2', 'f3'], ['e7', 'e5'],
       ['g2', 'g4'], ['d8', 'h4'],
     ]);
     expect(s.gameStatus).toBe('black_wins');
     expect(isGameOver(s)).toBe(true);
+    // Further moves after checkmate are rejected
+    expect(makeMove(s, 'e2', 'e4').success).toBe(false);
   });
 });
 
@@ -161,9 +170,9 @@ describe('quantum split (superposition)', () => {
 
   it('forbids kings and pawns from splitting', () => {
     const s = createGame();
-    expect(makeSplitMove(s, 'e2', 'e3', 'e4').success).toBe(false); // pawn
-    // Give the king two genuinely-legal empty targets so the *only* reason the
-    // split can fail is the king rule itself: 1.e4 e5 2.Ke2 Nc6, then split e3/f3.
+    expect(makeSplitMove(s, 'e2', 'e3', 'e4').success).toBe(false);
+    expect(canSplitPiece(s, 'e2')).toBe(false);
+
     const s2 = play(createGame(), [
       ['e2', 'e4'], ['e7', 'e5'],
       ['e1', 'e2'], ['b8', 'c6'],
@@ -171,20 +180,20 @@ describe('quantum split (superposition)', () => {
     const res = makeSplitMove(s2, 'e2', 'e3', 'f3');
     expect(res.success).toBe(false);
     expect(res.error).toMatch(/king/i);
+    expect(canSplitPiece(s2, 'e2')).toBe(false);
   });
 
   it('forbids splitting onto an enemy piece (splits cannot capture)', () => {
-    // Knight on f3 could reach e5 where a black pawn sits
     const s = play(createGame(), [['g1', 'f3'], ['e7', 'e5']]);
     const res = makeSplitMove(s, 'f3', 'e5', 'd4');
     expect(res.success).toBe(false);
     expect(res.error).toMatch(/enemy/i);
+    expect(getLegalSplitTargets(s, 'f3')).not.toContain('e5');
   });
 
   it('rejects splitting a piece already in superposition', () => {
     let s = play(createGame(), [['g1', 'f3'], ['g8', 'f6']]);
     s = makeSplitMove(s, 'f3', 'd4', 'g5').newState;
-    // Black moves, white tries to split the same (now superposed) knight again
     s = makeMove(s, 'e7', 'e5').newState;
     const res = makeSplitMove(s, 'd4', 'c6', 'e6');
     expect(res.success).toBe(false);
@@ -194,17 +203,115 @@ describe('quantum split (superposition)', () => {
     const s = createGame();
     s.maxSuperpositions = 1;
     let st = play(s, [['g1', 'f3'], ['g8', 'f6']]);
-    st = makeSplitMove(st, 'f3', 'd4', 'g5').newState; // 1st superposition (white)
-    st = makeMove(st, 'e7', 'e5').newState; // black
-    // white already has 1 in superposition; b1 knight split should be blocked
+    st = makeSplitMove(st, 'f3', 'd4', 'g5').newState;
+    st = makeMove(st, 'e7', 'e5').newState;
     const res = makeSplitMove(st, 'b1', 'a3', 'c3');
     expect(res.success).toBe(false);
     expect(res.error).toMatch(/max/i);
+    expect(getLegalSplitTargets(st, 'b1')).toEqual([]);
   });
 
   it('is disabled when quantum mode is off', () => {
     const s = setQuantumMode(play(createGame(), [['g1', 'f3'], ['g8', 'f6']]), false);
     expect(makeSplitMove(s, 'f3', 'd4', 'g5').success).toBe(false);
+  });
+});
+
+describe('quantum invariants and regression fixes', () => {
+  it('prevents friendly pieces from moving or splitting onto a friendly ghost branch', () => {
+    // White splits knight f3 -> d4 (primary) and g5 (ghost).
+    let s = play(createGame(), [
+      ['e2', 'e4'], ['a7', 'a6'],
+      ['g1', 'f3'], ['h7', 'h6'],
+    ]);
+    s = makeSplitMove(s, 'f3', 'd4', 'g5').newState;
+    s = makeMove(s, 'b7', 'b6').newState;
+
+    // White's c1 bishop can see g5, but g5 holds White's own knight ghost!
+    expect(isLegalMove(s, 'c1', 'g5')).toBe(false);
+    expect(makeMove(s, 'c1', 'g5').success).toBe(false);
+    expect(getLegalSplitTargets(s, 'c1')).not.toContain('g5');
+    expect(makeSplitMove(s, 'c1', 'd2', 'g5').success).toBe(false);
+  });
+
+  it('allows diagonal pawn capture onto an enemy ghost branch (to2) with both collapse outcomes', () => {
+    // Setup: Black pawn on f5, White knight splits f3 -> d4 (primary) / g5 (ghost).
+    // Wait: a Black pawn on h6 attacks g5 diagonally!
+    let s = play(createGame(), [
+      ['g1', 'f3'], ['h7', 'h6'],
+    ]);
+    s = makeSplitMove(s, 'f3', 'd4', 'g5').newState; // d4 primary, g5 ghost; Black to move
+    const sp = findSuperposition(s)!;
+
+    // Verify g5 is recognized as a legal diagonal capture for Black's h6 pawn
+    expect(isLegalMove(s, 'h6', 'g5')).toBe(true);
+    expect(getLegalMovesFromSquare(s, 'h6').some(m => m.to === 'g5')).toBe(true);
+
+    let sawCapture = false;
+    let sawEscape = false;
+    for (let seed = 1; seed <= 30 && !(sawCapture && sawEscape); seed++) {
+      const res = makeMove(s, 'h6', 'g5', undefined, seed);
+      expect(res.success).toBe(true);
+      expect(res.collapseResult).toBeDefined();
+      if (res.collapseResult!.wasCapture) {
+        sawCapture = true;
+        expect(res.newState.pieces.has(sp.id)).toBe(false);
+        expect(res.newState.chess.get('d4')).toBeUndefined();
+        expect(res.newState.chess.get('g5')?.color).toBe('b');
+        expect(res.newState.chess.get('g5')?.type).toBe('p');
+      } else {
+        sawEscape = true;
+        const survivor = res.newState.pieces.get(sp.id)!;
+        expect(survivor.isInSuperposition).toBe(false);
+        expect(posToSquare(survivor.positions[0]!.position)).toBe('d4');
+        // chess.js must stay completely synchronized after pawn escape!
+        expect(res.newState.chess.get('d4')?.type).toBe('n');
+        expect(res.newState.chess.get('d4')?.color).toBe('w');
+        expect(res.newState.chess.get('g5')?.type).toBe('p');
+        expect(res.newState.chess.get('g5')?.color).toBe('b');
+        expect(res.newState.currentPlayer).toBe('white');
+        // White can legally continue from the synchronized state
+        expect(makeMove(res.newState, 'e2', 'e4').success).toBe(true);
+      }
+    }
+    expect(sawCapture).toBe(true);
+    expect(sawEscape).toBe(true);
+  });
+
+  it('recognizes moves from a superposed ghost branch in isLegalMove and moves cleanly', () => {
+    let s = play(createGame(), [['g1', 'f3'], ['g8', 'f6']]);
+    s = makeSplitMove(s, 'f3', 'd4', 'g5').newState;
+    s = makeMove(s, 'e7', 'e6').newState;
+
+    // White's ghost knight at g5 can jump to e4 or f7
+    expect(isLegalMove(s, 'g5', 'e4')).toBe(true);
+    const res = makeMove(s, 'g5', 'e4');
+    expect(res.success).toBe(true);
+    expect(findPieceAtSquare(res.newState, 'e4')?.type).toBe('knight');
+    expect(findPieceAtSquare(res.newState, 'd4')).toBeNull();
+    expect(res.newState.chess.get('e4')?.type).toBe('n');
+    expect(res.newState.chess.get('d4')).toBeUndefined();
+  });
+
+  it('keeps chess.js synchronized when collapsePiece resolves to the ghost branch', () => {
+    const base = makeSplitMove(
+      play(createGame(), [['g1', 'f3'], ['g8', 'f6']]),
+      'f3', 'd4', 'g5'
+    ).newState;
+    const sp = findSuperposition(base)!;
+
+    let collapsedToGhost = false;
+    for (let seed = 1; seed <= 30; seed++) {
+      const res = collapsePiece(base, sp.id, seed)!;
+      if (res.collapsedTo === 'g5') {
+        collapsedToGhost = true;
+        expect(res.newState.chess.get('g5')?.type).toBe('n');
+        expect(res.newState.chess.get('g5')?.color).toBe('w');
+        expect(res.newState.chess.get('d4')).toBeUndefined();
+        break;
+      }
+    }
+    expect(collapsedToGhost).toBe(true);
   });
 });
 
@@ -219,23 +326,19 @@ describe('deterministic collapse', () => {
     const b = collapsePiece(base, sp.id, 42);
     expect(a).not.toBeNull();
     expect(a!.collapsedTo).toBe(b!.collapsedTo);
-    // Returned value is the probability of the branch that was chosen (0.5)...
     expect(a!.probability).toBe(0.5);
-    // ...and the piece is now certain (single position at probability 1).
     const collapsed = a!.newState.pieces.get(sp.id)!;
     expect(collapsed.isInSuperposition).toBe(false);
     expect(collapsed.positions).toHaveLength(1);
     expect(collapsed.positions[0]!.probability).toBe(1);
   });
 
-  /** Build a position where a black pawn on e5 can capture a white knight
-   *  that is in superposition across d4/g5. Returns the pre-capture state. */
   function superposedKnightUnderAttack(): QuantumGameState {
     let s = play(createGame(), [
       ['e2', 'e4'], ['e7', 'e5'],
       ['g1', 'f3'], ['d7', 'd6'],
     ]);
-    s = makeSplitMove(s, 'f3', 'd4', 'g5').newState; // white knight -> d4/g5, black to move
+    s = makeSplitMove(s, 'f3', 'd4', 'g5').newState;
     return s;
   }
 
@@ -245,7 +348,6 @@ describe('deterministic collapse', () => {
     const r1 = makeMove(pre, 'e5', 'd4', undefined, 123);
     const r2 = makeMove(pre, 'e5', 'd4', undefined, 123);
     expect(r1.success && r2.success).toBe(true);
-    // Same seed -> identical collapse result
     expect(r1.collapseResult).toBeDefined();
     expect(r1.collapseResult!.pieceId).toBe(sp.id);
     expect(r1.collapseResult!.probability).toBe(0.5);
@@ -263,16 +365,12 @@ describe('deterministic collapse', () => {
       const cr = res.collapseResult!;
       if (cr.wasCapture) {
         sawCapture = true;
-        // captured -> the superposed knight is gone
-        expect(res.newState.pieces.has(sp.id)).toBe(false);
         expect(res.newState.pieces.has(sp.id)).toBe(false);
       } else {
         sawEscape = true;
-        // escaped -> knight survives, collapsed to g5, no longer superposed
         const survivor = res.newState.pieces.get(sp.id)!;
         expect(survivor.isInSuperposition).toBe(false);
         expect(posToSquare(survivor.positions[0]!.position)).toBe('g5');
-        // attacker pawn still advanced to d4
         expect(findPieceAtSquare(res.newState, 'd4')?.owner).toBe('black');
       }
     }
@@ -282,9 +380,7 @@ describe('deterministic collapse', () => {
 });
 
 describe('board rendering', () => {
-  it('prioritises a classical piece over a superposition piece on the same square', () => {
-    // White knight superposed onto g5/d4; then verify getBoardPosition marks them,
-    // and that a classical piece elsewhere is shown normally.
+  it('surfaces classical and superposition pieces accurately', () => {
     const s = makeSplitMove(
       play(createGame(), [['g1', 'f3'], ['g8', 'f6']]),
       'f3', 'd4', 'g5'
@@ -292,9 +388,7 @@ describe('board rendering', () => {
     const pos = getBoardPosition(s);
     expect(pos['d4']?.pieceType).toBe('wN');
     expect(pos['g5']?.pieceType).toBe('wN');
-    // classical king still rendered
     expect(pos['e1']?.pieceType).toBe('wK');
-    // superposition pieces are surfaced for the UI
     const sp = getSuperpositionPieces(s);
     expect(sp.map(x => x.square).sort()).toEqual(['d4', 'g5']);
   });
