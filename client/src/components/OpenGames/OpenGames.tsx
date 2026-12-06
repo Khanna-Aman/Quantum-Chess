@@ -35,9 +35,12 @@ export function OpenGames({ serverUrl, onJoinGame, disabled }: OpenGamesProps) {
 
   useEffect(() => {
     if (disabled) return;
-    fetchOpenGames();
+    const initial = setTimeout(fetchOpenGames, 0);
     const interval = setInterval(fetchOpenGames, 4000);
-    return () => clearInterval(interval);
+    return () => {
+      clearTimeout(initial);
+      clearInterval(interval);
+    };
   }, [fetchOpenGames, disabled]);
 
   const formatAge = (seconds: number): string => {
